@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en" class="scroll-smooth">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Edulincore Technologies — Student Results Management System</title>
+    <meta
+      name="description"
+      content="Edulincore Technologies Student Results Management System for primary and secondary schools across Zambia."
+    />
+    <meta name="author" content="Edulincore Technologies" />
+    <meta name="robots" content="index, follow" />
+
+    <!-- Webmaster / OpenGraph & Social Share Cards -->
+    <meta property="og:title" content="Edulincore Technologies" />
+    <meta
+      property="og:description"
+      content="Innovating Your Digital Future — Student Results Management System for primary and secondary schools."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="/assets/aistudio/logo_05a60c83.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Edulincore Technologies" />
+    <meta
+      name="twitter:description"
+      content="Student Results Management System for primary and secondary schools."
+    />
+    <meta name="twitter:image" content="/assets/aistudio/logo_05a60c83.png" />
+
+    <!-- PWA & Mobile Webmaster Meta -->
+    <meta name="theme-color" content="#1d4ed8" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Edulincore" />
+
+    <!-- Favicon & Brand Icons -->
+    <link rel="icon" type="image/png" sizes="1024x1024" href="/assets/aistudio/edulincore_logs_094f07b9.png" />
+    <link rel="shortcut icon" type="image/png" href="/assets/aistudio/edulincore_logs_094f07b9.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/assets/aistudio/logo_05a60c83.png" />
+
+    <!-- Structured Data (Webmaster JSON-LD) -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "Organization",
+        "name": "Edulincore Technologies",
+        "description": "Student Results Management System for primary and secondary schools.",
+        "logo": "/assets/aistudio/logo_05a60c83.png",
+        "contactPoint": {
+          "@type": "ContactPoint",
+          "telephone": "+260977323918",
+          "email": "support@edulincore.com",
+          "contactType": "customer support"
+        }
+      }
+    </script>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('edulincore_theme');
+          var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          if (saved === 'dark' || (!saved && prefersDark)) {
+            document.documentElement.classList.add('dark');
+          }
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body class="bg-slate-50 text-slate-900 antialiased dark:bg-slate-950 dark:text-slate-100">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

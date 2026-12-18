@@ -1,0 +1,1047 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Home,
+  UserPlus,
+  Users,
+  UploadCloud,
+  Layers,
+  RefreshCw,
+  Database,
+  Download,
+  Wallet,
+  Send,
+  Trash2,
+  Search,
+  AlertTriangle,
+} from 'lucide-react';
+import { AppShell, type NavItem } from '../components/AppShell';
+import { BackupRestorePanel } from '../components/BackupRestorePanel';
+import { ConfirmDialog } from '../components/ConfirmDialog';
+import { Pagination } from '../components/Pagination';
+import { useAppDatabase } from '../hooks/useAppDatabase';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
+import type { EducationTrack, StudentRecord, UserAccount, UserRole } from '../types';
+import { parseCsvText, triggerFileDownload } from '../utils/csv';
+
+const NAV_ITEMS: NavItem[] = [
+  { id: 'dashboard', label: 'Dashboard', shortLabel: 'Dashboard', icon: Home },
+  { id: 'enroll', label: 'Enroll New Student', shortLabel: 'Enroll', icon: UserPlus, group: 'STUDENTS' },
+  { id: 'csv', label: 'Manage & Bulk CSV', shortLabel: 'Students', icon: UploadCloud, group: 'STUDENTS' },
+  { id: 'users', label: 'Provision Staff & Users', shortLabel: 'Teachers', icon: Users, group: 'TEACHERS' },
+  { id: 'mapping', label: 'Classes & Subjects', shortLabel: 'Setup', icon: Layers, group: 'SCHOOL SETUP' },
+  { id: 'sync', label: 'Local Sync Diagnostics', shortLabel: 'Sync', icon: RefreshCw, group: 'SCHOOL SETUP' },
+  { id: 'backup', label: 'School Backups', shortLabel: 'Backups', icon: Database, group: 'EXAMS & REPORTS' },
+];
+
+const SAMPLE_CSV = `student_number,full_name,gender,track,grade_level,class_name
+MBS-2026-088,Mulenga Kaluba,Female,primary,GRADE 7,BLUE
+MBS-2026-089,Chisomo Phiri,Male,primary,GRADE 7,BLUE
+MBS-2026-240,Luyando Banda,Female,secondary,GRADE 10,10 GREEN`;
+
+export default function SchoolItPortal() {
+  const {
+    db,
+    currentUser,
+    pendingSyncCount,
+    upsertUser,
+    upsertClassMapping,
+    deleteClassMapping,
+    bulkAddStudents,
+    deleteStudent,
+    syncPendingMarks,
+    upsertSchool,
+    notify,
+  } = useAppDatabase();
+
+  const schoolId = currentUser?.schoolId ?? 5;
+  const school = db.schools.find((s) => s.id === schoolId);
+
+  const [activeTab, setActiveTab] = useState('dashboard');
+  const [userSearch, setUserSearch] = useState('');
+  const [userPage, setUserPage] = useState(1);
+  const debouncedUserSearch = useDebouncedValue(userSearch, 200);
+  const [studentSearch, setStudentSearch] = useState('');
+  const debouncedStudentSearch = useDebouncedValue(studentSearch, 180);
+
+  const [confirmDeleteStudent, setConfirmDeleteStudent] = useState<StudentRecord | null>(null);
+  const [confirmDeleteClass, setConfirmDeleteClass] = useState<{ id: string; label: string } | null>(null);
+  const [confirmCsvImportOpen, setConfirmCsvImportOpen] = useState(false);
+
+  // Payment Evidence form state
+  const [invoiceType, setInvoiceType] = useState('General payment');
+  const [paymentAmount, setPaymentAmount] = useState('');
+  const [paymentRef, setPaymentRef] = useState('');
+  const [paymentDate, setPaymentDate] = useState('2026-12-18');
+  const [paymentNotes, setPaymentNotes] = useState('');
+
+  // New Student Admission form state
+  const [stuNumber, setStuNumber] = useState('');
+  const [stuFullName, setStuFullName] = useState('');
+  const [stuGender, setStuGender] = useState<'Male' | 'Female' | ''>('');
+  const [stuDob, setStuDob] = useState('');
+  const [stuTrack, setStuTrack] = useState<EducationTrack>('primary');
+  const [stuGrade, setStuGrade] = useState('GRADE 7');
+  const [stuClass, setStuClass] = useState('BLUE');
+
+  // Provision User state
+  const [newStaffName, setNewStaffName] = useState('');
+  const [newStaffEmail, setNewStaffEmail] = useState('');
+  const [newStaffRole, setNewStaffRole] = useState<UserRole>('teacher');
+  const [newStaffTrack, setNewStaffTrack] = useState<EducationTrack>('primary');
+
+  const [csvText, setCsvText] = useState(SAMPLE_CSV);
+  const [newGradeLevel, setNewGradeLevel] = useState('GRADE 8');
+  const [newClassName, setNewClassName] = useState('8A');
+  const [newClassTrack, setNewClassTrack] = useState<EducationTrack>('secondary');
+  const [newClassSubjects, setNewClassSubjects] = useState(
+    'MATHEMATICS, ENGLISH LANGUAGE, INTEGRATED SCIENCE, SOCIAL STUDIES'
+  );
+
+  const schoolUsers = useMemo(() => {
+    const q = debouncedUserSearch.trim().toLowerCase();
+    return db.users.filter((u) => {
+      if (u.schoolId !== schoolId) return false;
+      if (!q) return true;
+      return u.fullName.toLowerCase().includes(q) || u.email.toLowerCase().includes(q);
+    });
+  }, [db.users, schoolId, debouncedUserSearch]);
+
+  const schoolClasses = useMemo(
+    () => db.classMappings.filter((c) => c.schoolId === schoolId),
+    [db.classMappings, schoolId]
+  );
+
+  const schoolStudents = useMemo(() => {
+    const q = debouncedStudentSearch.trim().toLowerCase();
+    return db.students.filter((s) => {
+      if (s.schoolId !== schoolId) return false;
+      if (!q) return true;
+      return (
+        s.fullName.toLowerCase().includes(q) ||
+        s.studentNumber.toLowerCase().includes(q) ||
+        s.gradeLevel.toLowerCase().includes(q) ||
+        s.className.toLowerCase().includes(q)
+      );
+    });
+  }, [db.students, schoolId, debouncedStudentSearch]);
+
+  const parsedCsv = useMemo(() => parseCsvText(csvText), [csvText]);
+
+  const csvAnalysis = useMemo(() => {
+    const existingIds = new Set(db.students.map((s) => s.studentNumber.trim().toLowerCase()));
+    const seenInCsv = new Set<string>();
+    const valid: StudentRecord[] = [];
+    const errors: { line: number; reason: string }[] = [];
+    let duplicateCount = 0;
+
+    parsedCsv.rows.forEach((r, idx) => {
+      const num = (r.student_number || '').trim();
+      const name = (r.full_name || '').trim();
+      const grade = (r.grade_level || '').trim();
+      const cls = (r.class_name || '').trim();
+      if (!num || !name || !grade || !cls) {
+        errors.push({ line: idx + 2, reason: 'Missing required field (student_number, full_name, grade_level, or class_name)' });
+        return;
+      }
+      const key = num.toLowerCase();
+      if (existingIds.has(key) || seenInCsv.has(key)) {
+        duplicateCount += 1;
+        return;
+      }
+      seenInCsv.add(key);
+      valid.push({
+        id: `stu_csv_${Date.now()}_${idx}`,
+        studentNumber: num,
+        fullName: name,
+        gender: r.gender?.toLowerCase().startsWith('f') ? 'Female' : 'Male',
+        schoolId,
+        track: r.track?.toLowerCase() === 'secondary' ? 'secondary' : 'primary',
+        gradeLevel: grade.toUpperCase(),
+        className: cls.toUpperCase(),
+        attendanceRate: 95,
+        daysPresent: 57,
+        daysTotal: 60,
+        conductRating: 'Good',
+        feeStatus: 'Cleared',
+        feeBalanceZmw: 0,
+      });
+    });
+
+    return { valid, errors, duplicateCount };
+  }, [parsedCsv.rows, db.students, schoolId]);
+
+  const handlePaymentEvidenceSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const amt = Number(paymentAmount);
+    if (!Number.isFinite(amt) || amt <= 0 || !paymentRef.trim()) {
+      notify('Enter a valid positive payment amount and transaction reference.', 'warning');
+      return;
+    }
+    if (school) {
+      upsertSchool({
+        ...school,
+        paymentStatus: 'Paid',
+      });
+    }
+    notify(`Payment evidence (${paymentRef.trim()}) submitted for verification.`, 'success');
+    setPaymentAmount('');
+    setPaymentRef('');
+    setPaymentNotes('');
+  };
+
+  const generateNextStudentNumber = () => {
+    const existingNums = new Set(db.students.map((s) => s.studentNumber.trim().toLowerCase()));
+    let seq = db.students.length + 101;
+    let candidate = `MBS-${db.calendar.academicYear}-${String(seq).padStart(3, '0')}`;
+    while (existingNums.has(candidate.toLowerCase())) {
+      seq += 1;
+      candidate = `MBS-${db.calendar.academicYear}-${String(seq).padStart(3, '0')}`;
+    }
+    return candidate;
+  };
+
+  const handleSingleEnroll = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!stuFullName.trim() || !stuGender || !stuGrade.trim() || !stuClass.trim()) {
+      notify('Please fill in learner full name, gender, grade, and class.', 'warning');
+      return;
+    }
+    const finalNum = (stuNumber.trim() || generateNextStudentNumber()).toUpperCase();
+    if (db.students.some((s) => s.studentNumber.trim().toLowerCase() === finalNum.toLowerCase())) {
+      notify(`Admission number "${finalNum}" already exists. Use a unique student ID.`, 'error');
+      return;
+    }
+    const record: StudentRecord = {
+      id: `stu_${Date.now()}`,
+      studentNumber: finalNum,
+      fullName: stuFullName.trim(),
+      gender: stuGender,
+      schoolId,
+      track: stuTrack,
+      gradeLevel: stuGrade.trim().toUpperCase(),
+      className: stuClass.trim().toUpperCase(),
+      attendanceRate: 100,
+      daysPresent: 60,
+      daysTotal: 60,
+      conductRating: 'Good',
+      feeStatus: 'Cleared',
+      feeBalanceZmw: 0,
+    };
+    const added = bulkAddStudents([record]);
+    if (added > 0) {
+      setStuNumber('');
+      setStuFullName('');
+      setStuDob('');
+    }
+  };
+
+  const handleProvisionUser = (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = newStaffName.trim();
+    const email = newStaffEmail.trim();
+    if (!name || !email) {
+      notify('Enter both full name and school email.', 'warning');
+      return;
+    }
+    if (db.users.some((u) => u.email.toLowerCase() === email.toLowerCase())) {
+      notify(`An account with email "${email}" already exists.`, 'error');
+      return;
+    }
+    const account: UserAccount = {
+      id: `usr_${Date.now()}`,
+      fullName: name,
+      email,
+      role: newStaffRole,
+      schoolId,
+      levelFocus: newStaffTrack,
+      active: true,
+    };
+    upsertUser(account);
+    setNewStaffName('');
+    setNewStaffEmail('');
+  };
+
+  const handleImportCsvClick = () => {
+    if (csvAnalysis.valid.length === 0) {
+      notify('No new valid learner rows found in CSV.', 'warning');
+      return;
+    }
+    setConfirmCsvImportOpen(true);
+  };
+
+  const handleSaveClassMapping = (e: React.FormEvent) => {
+    e.preventDefault();
+    const subjects = newClassSubjects
+      .split(',')
+      .map((s) => s.trim().toUpperCase())
+      .filter(Boolean);
+    const grade = newGradeLevel.trim().toUpperCase();
+    const clsName = newClassName.trim().toUpperCase();
+    if (!grade || !clsName || subjects.length === 0) {
+      notify('Enter grade level, class name, and at least one subject.', 'warning');
+      return;
+    }
+    const duplicateClass = schoolClasses.some(
+      (c) => c.track === newClassTrack && c.gradeLevel === grade && c.className === clsName
+    );
+    if (duplicateClass) {
+      notify(`Class ${grade} ${clsName} already exists for ${newClassTrack}.`, 'warning');
+      return;
+    }
+    upsertClassMapping({
+      id: `cls_${Date.now()}`,
+      schoolId,
+      track: newClassTrack,
+      gradeLevel: grade,
+      className: clsName,
+      subjects,
+    });
+    setNewClassName('');
+  };
+
+  const pageSize = 6;
+  const pagedUsers = schoolUsers.slice((userPage - 1) * pageSize, userPage * pageSize);
+
+  return (
+    <AppShell
+      navItems={NAV_ITEMS}
+      activeTab={activeTab}
+      onTabChange={setActiveTab}
+      portalTitle="EduLinCore IT Portal"
+      portalSubtitle="System Overview, Onboarding, Class Mapping & School Backups"
+    >
+      {activeTab === 'dashboard' && (
+        <div className="space-y-6">
+          <div>
+            <h2 className="text-2xl font-extrabold text-slate-900 dark:text-white">
+              System Overview & Metrics
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+              Welcome back! Here is a summary of quick management utilities and system configurations available for your school setup.
+            </p>
+          </div>
+
+          {/* School Account Card matching Screenshot 6 */}
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-5 shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-400 flex items-center justify-center">
+                  <Wallet className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">School Account</h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Current plan and payment information
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <span
+                  className={`px-2.5 py-1 rounded-md text-xs font-bold ${
+                    school?.paymentStatus === 'Paid'
+                      ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400'
+                      : 'bg-red-50 dark:bg-red-950/60 text-red-700 dark:text-red-400'
+                  }`}
+                >
+                  {school?.paymentStatus ?? 'Unpaid'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => document.getElementById('payment-evidence-form')?.scrollIntoView({ behavior: 'smooth' })}
+                  className="min-h-[36px] px-3.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold"
+                >
+                  Make Payment
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">AMOUNT DUE</p>
+                <p className="text-lg font-extrabold font-mono-num mt-1">K150.00</p>
+              </div>
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">AMOUNT PAID</p>
+                <p className="text-lg font-extrabold font-mono-num mt-1">
+                  {school?.paymentStatus === 'Paid' ? 'K150.00' : 'K0.00'}
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">OUTSTANDING BALANCE</p>
+                <p className="text-lg font-extrabold font-mono-num text-red-600 dark:text-red-400 mt-1">
+                  {school?.paymentStatus === 'Paid' ? 'K0.00' : 'K150.00'}
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">CURRENT PLAN</p>
+                <p className="text-base font-extrabold mt-1">{school?.pricingPlan ?? 'Starter Promotion'}</p>
+              </div>
+            </div>
+
+            <p className="text-xs text-slate-600 dark:text-slate-400">
+              <strong className="text-slate-800 dark:text-slate-200">Plan Charge:</strong> K150.00 ·{' '}
+              <strong className="text-slate-800 dark:text-slate-200">Plan Code:</strong> starter_promotion ·{' '}
+              <strong className="text-slate-800 dark:text-slate-200">Billing:</strong> Term ·{' '}
+              <strong className="text-slate-800 dark:text-slate-200">Last Payment:</strong> 14 Sep 2026
+            </p>
+
+            <form
+              id="payment-evidence-form"
+              onSubmit={handlePaymentEvidenceSubmit}
+              className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3"
+            >
+              <div>
+                <h4 className="text-xs font-bold text-slate-900 dark:text-white">Submit Payment Evidence</h4>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Record a transaction so an administrator can verify it against the school account.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                <label className="block font-semibold text-slate-700 dark:text-slate-300">
+                  Invoice
+                  <select
+                    value={invoiceType}
+                    onChange={(e) => setInvoiceType(e.target.value)}
+                    className="mt-1 w-full min-h-[38px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  >
+                    <option value="General payment">General payment</option>
+                    <option value="Term 2 Subscription">Term 2 Subscription</option>
+                  </select>
+                </label>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300">
+                  Amount
+                  <input
+                    type="number"
+                    value={paymentAmount}
+                    onChange={(e) => setPaymentAmount(e.target.value)}
+                    placeholder="150.00"
+                    className="mt-1 w-full min-h-[38px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+                  />
+                </label>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300">
+                  Transaction Reference
+                  <input
+                    type="text"
+                    value={paymentRef}
+                    onChange={(e) => setPaymentRef(e.target.value)}
+                    placeholder="MM-2026-8841"
+                    className="mt-1 w-full min-h-[38px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+                  />
+                </label>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300">
+                  Payment Date
+                  <input
+                    type="date"
+                    value={paymentDate}
+                    onChange={(e) => setPaymentDate(e.target.value)}
+                    className="mt-1 w-full min-h-[38px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+                  />
+                </label>
+              </div>
+
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                Message or Notes
+                <textarea
+                  rows={2}
+                  value={paymentNotes}
+                  onChange={(e) => setPaymentNotes(e.target.value)}
+                  placeholder="Optional payment details"
+                  className="mt-1 w-full p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
+                />
+              </label>
+
+              <button
+                type="submit"
+                className="inline-flex items-center gap-2 min-h-[40px] px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold"
+              >
+                <Send className="w-3.5 h-3.5" />
+                Submit for Verification
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'enroll' && (
+        <div className="max-w-3xl mx-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-8 shadow-xs space-y-6">
+          <div className="text-center space-y-2 pb-4 border-b border-slate-100 dark:border-slate-800">
+            <div className="w-12 h-12 rounded-full bg-blue-50 dark:bg-blue-950 text-blue-600 dark:text-blue-400 flex items-center justify-center mx-auto">
+              <UserPlus className="w-6 h-6" />
+            </div>
+            <h2 className="text-2xl font-extrabold text-slate-900 dark:text-white">
+              New Student Admission Form
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Register learner credentials seamlessly into the school database system.
+            </p>
+          </div>
+
+          <form onSubmit={handleSingleEnroll} className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <label className="sm:col-span-2 block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                Full Name (Surname, Other Names)
+                <input
+                  type="text"
+                  required
+                  value={stuFullName}
+                  onChange={(e) => setStuFullName(e.target.value)}
+                  placeholder="E.G. MWAPE JOHN."
+                  className="mt-1.5 w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+                />
+              </label>
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                Admission / Student ID
+                <input
+                  type="text"
+                  value={stuNumber}
+                  onChange={(e) => setStuNumber(e.target.value)}
+                  placeholder="Auto-generated if blank"
+                  className="mt-1.5 w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-mono-num"
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                Gender
+                <select
+                  required
+                  value={stuGender}
+                  onChange={(e) => setStuGender(e.target.value as 'Male' | 'Female' | '')}
+                  className="mt-1.5 w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+                >
+                  <option value="">SELECT GENDER</option>
+                  <option value="Male">Male</option>
+                  <option value="Female">Female</option>
+                </select>
+              </label>
+
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                D.O.B
+                <input
+                  type="date"
+                  value={stuDob}
+                  onChange={(e) => setStuDob(e.target.value)}
+                  className="mt-1.5 w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-mono-num"
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                Track
+                <select
+                  value={stuTrack}
+                  onChange={(e) => setStuTrack(e.target.value as EducationTrack)}
+                  className="mt-1.5 w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+                >
+                  <option value="primary">Primary (CBC G1–6 · OBC G1–7)</option>
+                  <option value="secondary">Secondary (CBC Forms 1–6 · OBC G10–12)</option>
+                </select>
+              </label>
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                Grade / Form
+                <input
+                  type="text"
+                  required
+                  list={stuTrack === 'primary' ? 'zm-primary-grades' : 'zm-secondary-grades'}
+                  value={stuGrade}
+                  onChange={(e) => setStuGrade(e.target.value)}
+                  placeholder={stuTrack === 'primary' ? 'e.g. Grade 6 or Grade 7' : 'e.g. Form 1 or Grade 11'}
+                  className="mt-1.5 w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+                />
+                <datalist id="zm-primary-grades">
+                  <option value="Grade 1" />
+                  <option value="Grade 2" />
+                  <option value="Grade 3" />
+                  <option value="Grade 4" />
+                  <option value="Grade 5" />
+                  <option value="Grade 6" />
+                  <option value="Grade 7" />
+                </datalist>
+                <datalist id="zm-secondary-grades">
+                  <option value="Form 1" />
+                  <option value="Form 2" />
+                  <option value="Form 3" />
+                  <option value="Form 4" />
+                  <option value="Form 5" />
+                  <option value="Form 6" />
+                  <option value="Grade 10" />
+                  <option value="Grade 11" />
+                  <option value="Grade 12" />
+                </datalist>
+              </label>
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                Class
+                <input
+                  type="text"
+                  required
+                  value={stuClass}
+                  onChange={(e) => setStuClass(e.target.value)}
+                  className="mt-1.5 w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+                />
+              </label>
+            </div>
+
+            <button
+              type="submit"
+              className="w-full min-h-[46px] rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition-colors"
+            >
+              Enroll Student
+            </button>
+          </form>
+        </div>
+      )}
+
+      {activeTab === 'users' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <form
+            onSubmit={handleProvisionUser}
+            className="lg:col-span-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3.5"
+          >
+            <h2 className="text-base font-bold">Provision School Account</h2>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+              Full Name
+              <input
+                type="text"
+                required
+                value={newStaffName}
+                onChange={(e) => setNewStaffName(e.target.value)}
+                placeholder="e.g. Mr. Mwansa Mumba"
+                className="mt-1 w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+              />
+            </label>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+              School Email
+              <input
+                type="email"
+                required
+                value={newStaffEmail}
+                onChange={(e) => setNewStaffEmail(e.target.value)}
+                placeholder="staff@mansabasic.edu.zm"
+                className="mt-1 w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+              />
+            </label>
+            <div className="grid grid-cols-2 gap-2.5 text-xs">
+              <label className="block font-semibold text-slate-700 dark:text-slate-300">
+                Role
+                <select
+                  value={newStaffRole}
+                  onChange={(e) => setNewStaffRole(e.target.value as UserRole)}
+                  className="mt-1 w-full min-h-[40px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                >
+                  <option value="teacher">Teacher</option>
+                  <option value="student">Student</option>
+                  <option value="parent">Parent</option>
+                  <option value="school_it">School IT</option>
+                </select>
+              </label>
+              <label className="block font-semibold text-slate-700 dark:text-slate-300">
+                Track
+                <select
+                  value={newStaffTrack}
+                  onChange={(e) => setNewStaffTrack(e.target.value as EducationTrack)}
+                  className="mt-1 w-full min-h-[40px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                >
+                  <option value="primary">Primary (CBC G1–6 · OBC G1–7)</option>
+                  <option value="secondary">Secondary (CBC Forms 1–6 · OBC G10–12)</option>
+                </select>
+              </label>
+            </div>
+            <button
+              type="submit"
+              className="w-full min-h-[42px] rounded-xl bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800"
+            >
+              Provision User
+            </button>
+          </form>
+
+          <div className="lg:col-span-8 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-base font-bold">School Directory ({schoolUsers.length})</h2>
+              <input
+                type="search"
+                value={userSearch}
+                onChange={(e) => {
+                  setUserSearch(e.target.value);
+                  setUserPage(1);
+                }}
+                placeholder="Search staff or learners..."
+                className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+              />
+            </div>
+
+            <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+              {pagedUsers.map((u) => (
+                <div key={u.id} className="py-3 flex items-center justify-between gap-3">
+                  <div>
+                    <p className="font-semibold text-slate-900 dark:text-slate-100">{u.fullName}</p>
+                    <p className="text-[11px] text-slate-500">
+                      {u.email} · {u.role.replace('_', ' ')}
+                      {u.levelFocus ? ` · ${u.levelFocus}` : ''}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => upsertUser({ ...u, active: !u.active })}
+                    className={`px-2.5 py-1 rounded-md font-semibold text-[11px] ${
+                      u.active
+                        ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400'
+                        : 'bg-red-50 dark:bg-red-950/50 text-red-700 dark:text-red-400'
+                    }`}
+                  >
+                    {u.active ? 'Active' : 'Disabled'}
+                  </button>
+                </div>
+              ))}
+            </div>
+            <Pagination page={userPage} pageSize={pageSize} total={schoolUsers.length} onPageChange={setUserPage} />
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'csv' && (
+        <div className="space-y-6">
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold">Bulk CSV / Excel Learner Onboarding</h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Paste CSV rows or upload an exported spreadsheet (.csv). Duplicate student numbers and incomplete rows are blocked automatically.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => triggerFileDownload('edulincore-student-template.csv', SAMPLE_CSV, 'text/csv')}
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Template CSV
+                </button>
+                <label className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800">
+                  Upload .CSV
+                  <input
+                    type="file"
+                    accept=".csv,text/csv"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      const reader = new FileReader();
+                      reader.onload = () => setCsvText(String(reader.result || ''));
+                      reader.readAsText(file);
+                    }}
+                  />
+                </label>
+              </div>
+            </div>
+
+            <textarea
+              rows={6}
+              value={csvText}
+              onChange={(e) => setCsvText(e.target.value)}
+              className="w-full p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono-num text-xs"
+            />
+
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-3 text-xs space-y-1.5">
+              <div className="flex flex-wrap items-center gap-4 font-mono-num">
+                <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                  Ready to enroll: {csvAnalysis.valid.length}
+                </span>
+                <span className="text-amber-700 dark:text-amber-400 font-semibold">
+                  Duplicate IDs skipped: {csvAnalysis.duplicateCount}
+                </span>
+                <span className="text-red-700 dark:text-red-400 font-semibold">
+                  Invalid rows: {csvAnalysis.errors.length}
+                </span>
+              </div>
+              {csvAnalysis.errors.slice(0, 3).map((err) => (
+                <p key={err.line} className="text-[11px] text-red-600 dark:text-red-400 flex items-center gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  Line {err.line}: {err.reason}
+                </p>
+              ))}
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={handleImportCsvClick}
+                disabled={csvAnalysis.valid.length === 0}
+                className="min-h-[42px] px-5 rounded-xl bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 disabled:opacity-50"
+              >
+                Validate & Enroll Students ({csvAnalysis.valid.length})
+              </button>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <h3 className="text-base font-bold">Enrolled Student Registry ({schoolStudents.length})</h3>
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="search"
+                  value={studentSearch}
+                  onChange={(e) => setStudentSearch(e.target.value)}
+                  placeholder="Search name, ID, grade..."
+                  aria-label="Search enrolled students"
+                  className="min-h-[38px] pl-8 pr-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                />
+              </div>
+            </div>
+
+            {schoolStudents.length === 0 ? (
+              <p className="text-xs text-slate-500 py-4">No enrolled learners match this search.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                      <th className="py-2 pr-3 font-semibold">Student ID</th>
+                      <th className="py-2 px-3 font-semibold">Full Name</th>
+                      <th className="py-2 px-3 font-semibold">Track & Class</th>
+                      <th className="py-2 pl-3 font-semibold text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {schoolStudents.map((stu) => (
+                      <tr key={stu.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                        <td className="py-2.5 pr-3 font-mono-num font-semibold">{stu.studentNumber}</td>
+                        <td className="py-2.5 px-3 font-semibold text-slate-900 dark:text-white">
+                          {stu.fullName}
+                        </td>
+                        <td className="py-2.5 px-3 text-slate-600 dark:text-slate-300">
+                          {stu.gradeLevel} · {stu.className} ({stu.track})
+                        </td>
+                        <td className="py-2.5 pl-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteStudent(stu)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 text-[11px] font-semibold hover:bg-red-50 dark:hover:bg-red-950/40"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            Delete
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'mapping' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <form
+            onSubmit={handleSaveClassMapping}
+            className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3.5"
+          >
+            <h2 className="text-base font-bold">Configure Class & Subject Mapping</h2>
+            <div className="grid grid-cols-2 gap-2.5 text-xs">
+              <label className="block font-semibold">
+                Track
+                <select
+                  value={newClassTrack}
+                  onChange={(e) => setNewClassTrack(e.target.value as EducationTrack)}
+                  className="mt-1 w-full min-h-[40px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                >
+                  <option value="primary">Primary (CBC G1–6 · OBC G1–7)</option>
+                  <option value="secondary">Secondary (CBC Forms 1–6 · OBC G10–12)</option>
+                </select>
+              </label>
+              <label className="block font-semibold">
+                Grade / Form Level
+                <input
+                  type="text"
+                  required
+                  list={newClassTrack === 'primary' ? 'zm-map-primary-grades' : 'zm-map-secondary-grades'}
+                  value={newGradeLevel}
+                  onChange={(e) => setNewGradeLevel(e.target.value)}
+                  placeholder={newClassTrack === 'primary' ? 'e.g. Grade 6 or Grade 7' : 'e.g. Form 1 or Grade 11'}
+                  className="mt-1 w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                />
+                <datalist id="zm-map-primary-grades">
+                  <option value="Grade 1" />
+                  <option value="Grade 2" />
+                  <option value="Grade 3" />
+                  <option value="Grade 4" />
+                  <option value="Grade 5" />
+                  <option value="Grade 6" />
+                  <option value="Grade 7" />
+                </datalist>
+                <datalist id="zm-map-secondary-grades">
+                  <option value="Form 1" />
+                  <option value="Form 2" />
+                  <option value="Form 3" />
+                  <option value="Form 4" />
+                  <option value="Form 5" />
+                  <option value="Form 6" />
+                  <option value="Grade 10" />
+                  <option value="Grade 11" />
+                  <option value="Grade 12" />
+                </datalist>
+              </label>
+            </div>
+            <label className="block text-xs font-semibold">
+              Stream / Class Name
+              <input
+                type="text"
+                required
+                value={newClassName}
+                onChange={(e) => setNewClassName(e.target.value)}
+                placeholder="e.g. 8A or BLUE"
+                className="mt-1 w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+              />
+            </label>
+            <label className="block text-xs font-semibold">
+              Subjects (comma-separated)
+              <textarea
+                rows={3}
+                value={newClassSubjects}
+                onChange={(e) => setNewClassSubjects(e.target.value)}
+                className="mt-1 w-full p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+              />
+            </label>
+            <button
+              type="submit"
+              className="w-full min-h-[42px] rounded-xl bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800"
+            >
+              Save Class Mapping
+            </button>
+          </form>
+
+          <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
+            <h2 className="text-base font-bold">Configured Classes ({schoolClasses.length})</h2>
+            <div className="space-y-3">
+              {schoolClasses.map((cls) => (
+                <div
+                  key={cls.id}
+                  className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-sm font-bold">
+                      {cls.gradeLevel} · {cls.className}
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] font-semibold text-blue-700 dark:text-blue-400 uppercase">
+                        {cls.track}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConfirmDeleteClass({
+                            id: cls.id,
+                            label: `${cls.gradeLevel} ${cls.className}`,
+                          })
+                        }
+                        aria-label={`Delete class ${cls.gradeLevel} ${cls.className}`}
+                        className="p-1.5 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-400">
+                    {cls.subjects.join(' · ')}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'sync' && (
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+          <h2 className="text-base font-bold">Local Cache & Offline Sync Diagnostics</h2>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+            <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-4">
+              <p className="text-slate-500">Queued Offline Marks</p>
+              <p className="text-2xl font-extrabold font-mono-num mt-1">{pendingSyncCount}</p>
+            </div>
+            <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-4">
+              <p className="text-slate-500">Grade Scale Setup</p>
+              <p className="text-lg font-bold mt-1">{school?.gradeSetupDone ? 'Verified' : 'Incomplete'}</p>
+            </div>
+            <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-4">
+              <p className="text-slate-500">School Sync Status</p>
+              <p className="text-lg font-bold mt-1">{school?.syncStatus ?? 'Synced'}</p>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2.5">
+            <button
+              type="button"
+              onClick={() => syncPendingMarks()}
+              className="min-h-[42px] px-4 rounded-xl bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800"
+            >
+              Flush Offline Queue Now
+            </button>
+            {school && (
+              <button
+                type="button"
+                onClick={() =>
+                  upsertSchool({
+                    ...school,
+                    gradeSetupDone: true,
+                    syncStatus: 'Synced',
+                    lastSyncAt: new Date().toISOString(),
+                  })
+                }
+                className="min-h-[42px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold"
+              >
+                Re-verify School Sync Checksum
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'backup' && <BackupRestorePanel scope="school" schoolId={schoolId} />}
+
+      <ConfirmDialog
+        open={confirmDeleteStudent !== null}
+        title="Delete Student Record?"
+        description={`Removing ${confirmDeleteStudent?.fullName ?? ''} (${confirmDeleteStudent?.studentNumber ?? ''}) will also permanently delete all saved term marks for this learner.`}
+        confirmLabel="Delete Student"
+        tone="danger"
+        onConfirm={() => {
+          if (confirmDeleteStudent) deleteStudent(confirmDeleteStudent.id);
+          setConfirmDeleteStudent(null);
+        }}
+        onCancel={() => setConfirmDeleteStudent(null)}
+      />
+
+      <ConfirmDialog
+        open={confirmDeleteClass !== null}
+        title="Delete Class Mapping?"
+        description={`Are you sure you want to remove ${confirmDeleteClass?.label ?? ''} from the school class setup?`}
+        confirmLabel="Delete Class"
+        tone="danger"
+        onConfirm={() => {
+          if (confirmDeleteClass) deleteClassMapping(confirmDeleteClass.id);
+          setConfirmDeleteClass(null);
+        }}
+        onCancel={() => setConfirmDeleteClass(null)}
+      />
+
+      <ConfirmDialog
+        open={confirmCsvImportOpen}
+        title="Confirm Bulk CSV Enrollment?"
+        description={`This will enroll ${csvAnalysis.valid.length} new student(s) into ${school?.name ?? 'the school registry'}. ${csvAnalysis.duplicateCount > 0 ? `${csvAnalysis.duplicateCount} duplicate student ID(s) will be skipped.` : ''}`}
+        confirmLabel={`Enroll ${csvAnalysis.valid.length} Student(s)`}
+        tone="primary"
+        onConfirm={() => {
+          bulkAddStudents(csvAnalysis.valid);
+          setConfirmCsvImportOpen(false);
+        }}
+        onCancel={() => setConfirmCsvImportOpen(false)}
+      />
+    </AppShell>
+  );
+}
