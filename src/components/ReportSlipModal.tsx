@@ -77,7 +77,7 @@ export function ReportSlipModal({
             <div className="print-avoid-break flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b-2 border-slate-900 pb-4">
               <div className="flex items-center gap-3">
                 <img
-                  src="/assets/aistudio/logo_05a60c83.png"
+                  src={`${import.meta.env.BASE_URL}assets/aistudio/logo_05a60c83.png`}
                   alt="Edulincore Crest"
                   className="w-14 h-14 object-contain rounded-lg"
                 />

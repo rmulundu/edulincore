@@ -666,7 +666,7 @@ export function LandingAuthView() {
         <div className="max-w-7xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-4">
           <a href="#home" className="flex items-center gap-2.5 shrink-0">
             <img
-              src="/assets/aistudio/edulincore_logs_094f07b9.png"
+              src={`${import.meta.env.BASE_URL}assets/aistudio/edulincore_logs_094f07b9.png`}
               alt="Edulincore Emblem"
               className="h-9 w-9 object-contain"
             />

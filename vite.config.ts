@@ -1,10 +1,16 @@
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
-export default defineConfig({
-  plugins: [
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, '.', 'VITE_');
+  const rawBase = (env.VITE_BASE_PATH || '/').replace(/\/+/g, '/');
+  const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+
+  return {
+    base,
+    plugins: [
     react(),
     tailwindcss(),
     VitePWA({
@@ -15,7 +21,7 @@ export default defineConfig({
         'pwa-maskable.svg',
       ],
       manifest: {
-        id: '/',
+        id: base,
         name: 'Edulincore — Student Results Management',
         short_name: 'Edulincore',
         description:
@@ -24,23 +30,23 @@ export default defineConfig({
         background_color: '#f8fafc',
         display: 'standalone',
         orientation: 'any',
-        scope: '/',
-        start_url: '/',
+        scope: base,
+        start_url: base,
         icons: [
           {
-            src: '/assets/aistudio/edulincore_logs_094f07b9.png',
+            src: `${base}assets/aistudio/edulincore_logs_094f07b9.png`,
             sizes: '1024x1024',
             type: 'image/png',
             purpose: 'any',
           },
           {
-            src: '/assets/aistudio/logo_05a60c83.png',
+            src: `${base}assets/aistudio/logo_05a60c83.png`,
             sizes: '1024x1024',
             type: 'image/png',
             purpose: 'any',
           },
           {
-            src: '/pwa-maskable.svg',
+            src: `${base}pwa-maskable.svg`,
             sizes: 'any',
             type: 'image/svg+xml',
             purpose: 'maskable',
@@ -96,4 +102,5 @@ export default defineConfig({
       },
     },
   },
+  };
 });

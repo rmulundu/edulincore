@@ -86,7 +86,7 @@ export function AppShell({
             {!sidebarCollapsed && (
               <div className="flex items-center gap-2 min-w-0">
                 <img
-                  src="/assets/aistudio/edulincore_logs_094f07b9.png"
+                  src={`${import.meta.env.BASE_URL}assets/aistudio/edulincore_logs_094f07b9.png`}
                   alt="Edulincore"
                   className="w-7 h-7 object-contain shrink-0"
                 />
@@ -292,7 +292,7 @@ export function AppShell({
             <div className="h-14 px-4 flex items-center justify-between border-b border-slate-200 dark:border-slate-800 shrink-0">
               <div className="flex items-center gap-2 min-w-0">
                 <img
-                  src="/assets/aistudio/edulincore_logs_094f07b9.png"
+                  src={`${import.meta.env.BASE_URL}assets/aistudio/edulincore_logs_094f07b9.png`}
                   alt="Edulincore"
                   className="w-7 h-7 object-contain shrink-0"
                 />
