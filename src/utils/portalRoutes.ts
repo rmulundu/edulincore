@@ -39,6 +39,15 @@ export const PORTAL_ROUTES: PortalRouteMeta[] = [
     aliases: ['parents', 'guardian'],
   },
   {
+    role: 'headteacher',
+    slug: 'headteacher',
+    label: 'Headteacher Portal',
+    shortLabel: 'Headteacher',
+    description: 'School oversight, staff accounts, learners, classes, and results.',
+    category: 'school',
+    aliases: ['head', 'principal', 'head-teacher'],
+  },
+  {
     role: 'school_it',
     slug: 'school-it',
     label: 'School IT Portal',

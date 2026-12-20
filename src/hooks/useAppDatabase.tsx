@@ -1,5 +1,13 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  browserLocalPersistence,
+  browserSessionPersistence,
+  onAuthStateChanged,
+  setPersistence,
+  signInWithPopup,
+  signOut,
+  type User,
+} from 'firebase/auth';
 import type {
   AcademicCalendar,
   AppDatabaseState,
@@ -16,11 +24,16 @@ import type {
   UserRole,
 } from '../types';
 import {
+  clearSavedSession,
+  INACTIVITY_TIMEOUT_MS,
   loadDatabase,
-  loadSavedUserId,
+  loadSavedSession,
   resetDatabaseToSeed,
-  saveActiveUserId,
+  saveActiveSession,
   saveDatabase,
+  SESSION_STORAGE_KEY,
+  touchActiveSession,
+  WARNING_BEFORE_TIMEOUT_MS,
 } from '../services/storageService';
 import { createBackupSnapshot, validateBackupPayload } from '../services/backupService';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
@@ -44,6 +57,7 @@ import {
   syncSchool,
   syncStudentsBatch,
 } from '../firebase/firestoreService';
+import { canManageUser, getAssignableRolesForActor } from '../services/rbacService';
 import { getPortalHashForRole, setPortalHash } from '../utils/portalRoutes';
 
 export interface ToastNotice {
@@ -66,15 +80,26 @@ interface AppContextValue {
   toasts: ToastNotice[];
   notify: (message: string, tone?: ToastNotice['tone']) => void;
   dismissToast: (id: string) => void;
-  signInWithGoogle: () => Promise<void>;
-  signOutGoogle: () => Promise<void>;
+  signInWithGoogle: (options?: { remember?: boolean }) => Promise<User | null>;
+  signOutGoogle: (options?: { silent?: boolean }) => Promise<void>;
   pushLocalToCloud: () => Promise<void>;
-  loginByUserId: (userId: string) => void;
-  loginWithCredentials: (email: string, schoolName?: string) => boolean;
-  logout: () => void;
+  sessionExpiredNotice: string | null;
+  clearSessionExpiredNotice: () => void;
+  inactivitySecondsLeft: number | null;
+  staySignedIn: () => void;
+  loginByUserId: (userId: string, options?: { remember?: boolean }) => void;
+  loginWithCredentials: (email: string, schoolName?: string, options?: { remember?: boolean }) => boolean;
+  logout: (reason?: 'manual' | 'inactivity') => void;
   updateCalendar: (patch: Partial<AcademicCalendar>) => void;
   upsertSchool: (school: School) => void;
-  upsertUser: (user: UserAccount) => void;
+  upsertUser: (user: UserAccount) => boolean;
+  updateOwnProfile: (patch: {
+    fullName: string;
+    email: string;
+    phoneNumber?: string;
+    passwordHash?: string;
+    passwordSalt?: string;
+  }) => boolean;
   deleteUser: (userId: string) => void;
   bulkUpdateUsers: (users: UserAccount[], auditAction?: string, auditDetails?: string) => Promise<void>;
   upsertClassMapping: (mapping: ClassMapping) => void;
@@ -102,7 +127,21 @@ const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [db, setDb] = useState<AppDatabaseState>(() => loadDatabase());
-  const [activeUserId, setActiveUserId] = useState<string | null>(() => loadSavedUserId());
+  const initialSessionRef = useRef<{ userId: string | null; expired: boolean } | null>(null);
+  if (!initialSessionRef.current) {
+    const loaded = loadSavedSession();
+    initialSessionRef.current = {
+      userId: loaded.session?.userId ?? null,
+      expired: loaded.expired,
+    };
+  }
+  const [activeUserId, setActiveUserId] = useState<string | null>(initialSessionRef.current.userId);
+  const [sessionExpiredNotice, setSessionExpiredNotice] = useState<string | null>(
+    initialSessionRef.current.expired
+      ? 'You were signed out due to inactivity. Please sign in again.'
+      : null
+  );
+  const [inactivitySecondsLeft, setInactivitySecondsLeft] = useState<number | null>(null);
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
   const [authReady, setAuthReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
@@ -110,6 +149,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [cloudSeeded, setCloudSeeded] = useState(false);
   const [cloudBusy, setCloudBusy] = useState(false);
   const isOnline = useOnlineStatus();
+  const lastActivityRef = useRef<number>(Date.now());
+  const lastPersistTouchRef = useRef<number>(0);
 
   const dbRef = useRef(db);
   useEffect(() => {
@@ -209,12 +250,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => unsub();
   }, []);
 
-  // Ensure workspace and subscribe to live Firestore updates once signed in with verified email
+  // Ensure workspace and subscribe to live Firestore updates once signed in with verified email and online
   useEffect(() => {
     if (!authReady || !firebaseUser) return;
     if (!firebaseUser.emailVerified) {
       setCloudSyncState('error');
       notify('Please use a verified Google account to enable live cloud sync.', 'warning');
+      return;
+    }
+    if (!isOnline) {
+      setCloudSyncState('local');
       return;
     }
 
@@ -254,7 +299,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       .catch(() => {
         if (!cancelled) {
           setCloudSyncState('error');
-          notify('Could not connect to Firebase Firestore. Continuing with local storage.', 'warning');
+          notify('Could not reach Firebase Firestore right now. Continuing in local mode until reconnected.', 'warning');
         }
       });
 
@@ -262,38 +307,57 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       cancelled = true;
       unsubscribe?.();
     };
-  }, [authReady, firebaseUser, mergeRemote, notify]);
+  }, [authReady, firebaseUser, isOnline, mergeRemote, notify]);
 
-  const signInWithGoogle = useCallback(async () => {
-    setCloudBusy(true);
-    try {
-      const cred = await signInWithPopup(auth, googleProvider);
-      notify(`Connected Google account: ${cred.user.email ?? cred.user.displayName ?? 'Verified User'}`, 'success');
-    } catch (err) {
-      const code = (err as { code?: string })?.code ?? '';
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        notify('Google sign-in cancelled.', 'info');
-      } else {
-        notify('Google sign-in failed. Ensure pop-ups are allowed and try again.', 'error');
+  const signInWithGoogle = useCallback(
+    async (options?: { remember?: boolean }): Promise<User | null> => {
+      setCloudBusy(true);
+      try {
+        await setPersistence(
+          auth,
+          options?.remember ? browserLocalPersistence : browserSessionPersistence
+        );
+        const cred = await signInWithPopup(auth, googleProvider);
+        notify(
+          `Connected Google account: ${cred.user.email ?? cred.user.displayName ?? 'Verified User'}`,
+          'success'
+        );
+        return cred.user;
+      } catch (err) {
+        const code = (err as { code?: string })?.code ?? '';
+        if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+          notify('Google sign-in cancelled.', 'info');
+        } else {
+          notify('Google sign-in failed. Ensure pop-ups are allowed and try again.', 'error');
+        }
+        return null;
+      } finally {
+        setCloudBusy(false);
       }
-    } finally {
-      setCloudBusy(false);
-    }
-  }, [notify]);
+    },
+    [notify]
+  );
 
-  const signOutGoogle = useCallback(async () => {
-    setCloudBusy(true);
-    try {
-      await signOut(auth);
-      setCloudSeeded(false);
-      setCloudSyncState('local');
-      notify('Disconnected from Firebase cloud sync. Using local storage.', 'info');
-    } catch {
-      notify('Could not disconnect Google account.', 'error');
-    } finally {
-      setCloudBusy(false);
-    }
-  }, [notify]);
+  const signOutGoogle = useCallback(
+    async (options?: { silent?: boolean }) => {
+      setCloudBusy(true);
+      try {
+        await signOut(auth);
+        setCloudSeeded(false);
+        setCloudSyncState('local');
+        if (!options?.silent) {
+          notify('Disconnected from Firebase cloud sync. Using local storage.', 'info');
+        }
+      } catch {
+        if (!options?.silent) {
+          notify('Could not disconnect Google account.', 'error');
+        }
+      } finally {
+        setCloudBusy(false);
+      }
+    },
+    [notify]
+  );
 
   const pushLocalToCloud = useCallback(async () => {
     if (!firebaseUser || !firebaseUser.emailVerified) {
@@ -380,11 +444,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [currentUser]);
 
+  const clearSessionExpiredNotice = useCallback(() => {
+    setSessionExpiredNotice(null);
+  }, []);
+
   const loginByUserId = useCallback(
-    (userId: string) => {
+    (userId: string, options?: { remember?: boolean }) => {
       const user = db.users.find((u) => u.id === userId && u.active);
       if (!user) return;
-      saveActiveUserId(user.id);
+      const now = Date.now();
+      saveActiveSession(user.id, { remember: options?.remember, now });
+      lastActivityRef.current = now;
+      lastPersistTouchRef.current = now;
+      setInactivitySecondsLeft(null);
+      setSessionExpiredNotice(null);
       setActiveUserId(user.id);
       setPortalHash(getPortalHashForRole(user.role));
       notify(`Signed in as ${user.fullName}`, 'success');
@@ -393,17 +466,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const loginWithCredentials = useCallback(
-    (email: string, schoolName?: string): boolean => {
+    (email: string, schoolName?: string, options?: { remember?: boolean }): boolean => {
       const needle = email.trim().toLowerCase();
-      let candidate = db.users.find((u) => u.email.toLowerCase() === needle && u.active);
+      const candidate = db.users.find((u) => u.email.toLowerCase() === needle && u.active);
       if (!candidate) return false;
       if (schoolName && candidate.schoolId) {
-        const school = db.schools.find((s) => s.id === candidate!.schoolId);
+        const school = db.schools.find((s) => s.id === candidate.schoolId);
         if (school && !school.name.toLowerCase().includes(schoolName.trim().toLowerCase())) {
           return false;
         }
       }
-      saveActiveUserId(candidate.id);
+      const now = Date.now();
+      saveActiveSession(candidate.id, { remember: options?.remember, now });
+      lastActivityRef.current = now;
+      lastPersistTouchRef.current = now;
+      setInactivitySecondsLeft(null);
+      setSessionExpiredNotice(null);
       setActiveUserId(candidate.id);
       setPortalHash(getPortalHashForRole(candidate.role));
       notify(`Welcome back, ${candidate.fullName}`, 'success');
@@ -412,15 +490,129 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [db.users, db.schools, notify]
   );
 
-  const logout = useCallback(() => {
-    const lastRole = currentUser?.role;
-    saveActiveUserId(null);
-    setActiveUserId(null);
-    if (lastRole) {
-      setPortalHash(getPortalHashForRole(lastRole));
+  const logout = useCallback(
+    (reason: 'manual' | 'inactivity' = 'manual') => {
+      const lastRole = currentUser?.role;
+      clearSavedSession();
+      setInactivitySecondsLeft(null);
+      setActiveUserId(null);
+      if (lastRole) {
+        setPortalHash(getPortalHashForRole(lastRole));
+      }
+      if (reason === 'inactivity') {
+        const notice = 'You were signed out due to inactivity. Please sign in again.';
+        setSessionExpiredNotice(notice);
+        notify(notice, 'warning');
+        if (auth.currentUser) {
+          void signOut(auth).catch(() => undefined);
+          setCloudSeeded(false);
+          setCloudSyncState('local');
+        }
+      } else {
+        setSessionExpiredNotice(null);
+        notify('Signed out cleanly.', 'info');
+      }
+    },
+    [currentUser?.role, notify]
+  );
+
+  const staySignedIn = useCallback(() => {
+    const now = Date.now();
+    lastActivityRef.current = now;
+    lastPersistTouchRef.current = now;
+    setInactivitySecondsLeft(null);
+    touchActiveSession(now);
+  }, []);
+
+  // Browser inactivity monitor: warns 60s before timeout, syncs across tabs, checks on wake
+  useEffect(() => {
+    if (!currentUser) {
+      setInactivitySecondsLeft(null);
+      return;
     }
-    notify('Signed out cleanly.', 'info');
-  }, [currentUser?.role, notify]);
+
+    const loaded = loadSavedSession();
+    lastActivityRef.current = loaded.session?.lastActivityAt ?? Date.now();
+
+    const recordActivity = () => {
+      const now = Date.now();
+      lastActivityRef.current = now;
+      setInactivitySecondsLeft((prev) => (prev !== null ? null : prev));
+      if (now - lastPersistTouchRef.current >= 15000) {
+        lastPersistTouchRef.current = now;
+        touchActiveSession(now);
+      }
+    };
+
+    const evaluateSession = () => {
+      const now = Date.now();
+      const stored = loadSavedSession();
+      if (stored.expired) {
+        logout('inactivity');
+        return;
+      }
+      const effectiveLastActivity = stored.session
+        ? Math.max(lastActivityRef.current, stored.session.lastActivityAt)
+        : lastActivityRef.current;
+      lastActivityRef.current = effectiveLastActivity;
+
+      const remainingMs = INACTIVITY_TIMEOUT_MS - (now - effectiveLastActivity);
+      if (remainingMs <= 0) {
+        logout('inactivity');
+      } else if (remainingMs <= WARNING_BEFORE_TIMEOUT_MS) {
+        setInactivitySecondsLeft(Math.ceil(remainingMs / 1000));
+      } else {
+        setInactivitySecondsLeft((prev) => (prev !== null ? null : prev));
+      }
+    };
+
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== SESSION_STORAGE_KEY) return;
+      if (!event.newValue) {
+        setInactivitySecondsLeft(null);
+        setActiveUserId(null);
+        return;
+      }
+      try {
+        const parsed = JSON.parse(event.newValue) as { lastActivityAt?: number; userId?: string };
+        if (typeof parsed.lastActivityAt === 'number') {
+          lastActivityRef.current = Math.max(lastActivityRef.current, parsed.lastActivityAt);
+          setInactivitySecondsLeft((prev) => (prev !== null ? null : prev));
+        }
+      } catch {
+        // Ignore malformed storage payloads
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        evaluateSession();
+      }
+    };
+
+    const events: (keyof WindowEventMap)[] = [
+      'mousedown',
+      'keydown',
+      'touchstart',
+      'scroll',
+      'pointerdown',
+    ];
+    for (const ev of events) {
+      window.addEventListener(ev, recordActivity, { passive: true });
+    }
+    window.addEventListener('storage', handleStorage);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    const interval = window.setInterval(evaluateSession, 1000);
+
+    return () => {
+      for (const ev of events) {
+        window.removeEventListener(ev, recordActivity);
+      }
+      window.removeEventListener('storage', handleStorage);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.clearInterval(interval);
+    };
+  }, [currentUser, logout]);
 
   const updateCalendar = useCallback(
     (patch: Partial<AcademicCalendar>) => {
@@ -478,8 +670,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const upsertUser = useCallback(
-    (user: UserAccount) => {
-      const exists = dbRef.current.users.some((u) => u.id === user.id);
+    (user: UserAccount): boolean => {
+      const existing = dbRef.current.users.find((u) => u.id === user.id);
+      if (currentUser && currentUser.role !== 'system_admin') {
+        const assignable = getAssignableRolesForActor(currentUser.role);
+        if (existing && !canManageUser(currentUser, existing)) {
+          notify('You can only update accounts belonging to your own school.', 'error');
+          return false;
+        }
+        if (currentUser.id !== user.id) {
+          if (!assignable.includes(user.role)) {
+            notify('You do not have permission to assign that role.', 'error');
+            return false;
+          }
+          if (!currentUser.schoolId || user.schoolId !== currentUser.schoolId) {
+            notify('School staff can only create or edit users in their own school.', 'error');
+            return false;
+          }
+        }
+      }
+      const duplicateEmail = dbRef.current.users.some(
+        (u) => u.id !== user.id && u.email.toLowerCase() === user.email.trim().toLowerCase()
+      );
+      if (duplicateEmail) {
+        notify(`Account email "${user.email}" is already in use.`, 'error');
+        return false;
+      }
+      const exists = Boolean(existing);
       const entry = makeAuditEntry(
         currentUser?.fullName ?? 'Admin',
         currentUser?.role ?? 'school_it',
@@ -503,6 +720,61 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         await syncAuditLog(uid, entry);
       });
       notify(`Account saved for ${user.fullName}.`, 'success');
+      return true;
+    },
+    [commitDb, currentUser, notify, runCloudTask]
+  );
+
+  const updateOwnProfile = useCallback(
+    (patch: {
+      fullName: string;
+      email: string;
+      phoneNumber?: string;
+      passwordHash?: string;
+      passwordSalt?: string;
+    }): boolean => {
+      if (!currentUser) return false;
+      const cleanEmail = patch.email.trim().toLowerCase();
+      if (
+        dbRef.current.users.some(
+          (u) => u.id !== currentUser.id && u.email.toLowerCase() === cleanEmail
+        )
+      ) {
+        notify('That email address is already used by another account.', 'error');
+        return false;
+      }
+      const updated: UserAccount = {
+        ...currentUser,
+        fullName: patch.fullName.trim(),
+        email: cleanEmail,
+        phoneNumber: patch.phoneNumber?.trim() || undefined,
+      };
+      if (patch.passwordHash && patch.passwordSalt) {
+        updated.passwordHash = patch.passwordHash;
+        updated.passwordSalt = patch.passwordSalt;
+        updated.mustChangePassword = false;
+      }
+      const entry = makeAuditEntry(
+        updated.fullName,
+        updated.role,
+        'SELF_PROFILE_UPDATED',
+        updated.email,
+        patch.passwordHash
+          ? 'Updated personal profile details and password.'
+          : 'Updated personal profile details.',
+        'info'
+      );
+      commitDb((prev) => ({
+        ...prev,
+        users: prev.users.map((u) => (u.id === updated.id ? updated : u)),
+        auditLogs: [entry, ...prev.auditLogs].slice(0, 120),
+      }));
+      runCloudTask(async (uid) => {
+        await syncDirectoryUser(uid, updated);
+        await syncAuditLog(uid, entry);
+      });
+      notify('Your profile has been updated.', 'success');
+      return true;
     },
     [commitDb, currentUser, notify, runCloudTask]
   );
@@ -513,6 +785,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (!target) return;
       if (currentUser?.id === userId) {
         notify('You cannot delete the currently signed-in account.', 'warning');
+        return;
+      }
+      if (currentUser && !canManageUser(currentUser, target)) {
+        notify('You do not have permission to delete this account.', 'error');
         return;
       }
       if (
@@ -1011,12 +1287,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     signInWithGoogle,
     signOutGoogle,
     pushLocalToCloud,
+    sessionExpiredNotice,
+    clearSessionExpiredNotice,
+    inactivitySecondsLeft,
+    staySignedIn,
     loginByUserId,
     loginWithCredentials,
     logout,
     updateCalendar,
     upsertSchool,
     upsertUser,
+    updateOwnProfile,
     deleteUser,
     bulkUpdateUsers,
     upsertClassMapping,

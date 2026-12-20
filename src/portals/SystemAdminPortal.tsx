@@ -1,16 +1,22 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Sliders,
-  ShieldCheck,
-  History,
+  Building2,
   CalendarDays,
   Database,
-  Plus,
-  Search,
-  RotateCcw,
+  Eye,
+  EyeOff,
+  History,
   KeyRound,
   Pencil,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  ShieldCheck,
+  Sliders,
   Trash2,
+  UserCheck,
+  UserPlus,
 } from 'lucide-react';
 import { AppShell, type NavItem } from '../components/AppShell';
 import { AccountEditModal } from '../components/AccountEditModal';
@@ -18,41 +24,111 @@ import { BackupRestorePanel } from '../components/BackupRestorePanel';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { FirstLoginSetupModal } from '../components/FirstLoginSetupModal';
 import { Pagination } from '../components/Pagination';
+import { PasswordStrengthMeter } from '../components/PasswordStrengthMeter';
+import { SchoolDetailsModal } from '../components/SchoolDetailsModal';
+import { SchoolFormModal } from '../components/SchoolFormModal';
 import { useAppDatabase } from '../hooks/useAppDatabase';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
-import { ROLE_DEFINITIONS } from '../services/rbacService';
+import {
+  getAssignableRolesForActor,
+  isSchoolScopedRole,
+  ROLE_DEFINITIONS,
+} from '../services/rbacService';
 import type { School, SchoolLevel, UserAccount, UserRole } from '../types';
 import { formatDateTime } from '../utils/formatters';
+import {
+  generateSalt,
+  generateStrongPassword,
+  getPasswordStrength,
+  hashPassword,
+} from '../utils/passwordUtils';
 
 const NAV_ITEMS: NavItem[] = [
   { id: 'overview', label: 'Global Config & Calendar', shortLabel: 'Config', icon: CalendarDays },
-  { id: 'rbac', label: 'Roles & Permissions', shortLabel: 'RBAC', icon: ShieldCheck },
+  { id: 'schools', label: 'Schools Registry', shortLabel: 'Schools', icon: Building2 },
+  { id: 'rbac', label: 'Roles & Permissions', shortLabel: 'Users', icon: ShieldCheck },
   { id: 'audit', label: 'System Audit Logs', shortLabel: 'Audit', icon: History },
   { id: 'backup', label: 'Backup & Restore', shortLabel: 'Backups', icon: Database },
 ];
 
 export default function SystemAdminPortal() {
-  const { db, currentUser, updateCalendar, upsertSchool, upsertUser, deleteUser, resetDemoData, notify } = useAppDatabase();
+  const { db, currentUser, updateCalendar, upsertUser, deleteUser, resetDemoData, notify } =
+    useAppDatabase();
   const [activeTab, setActiveTab] = useState('overview');
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const [manageCredentialsOpen, setManageCredentialsOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<UserAccount | null>(null);
   const [pendingDeleteUser, setPendingDeleteUser] = useState<UserAccount | null>(null);
-  const [auditSearch, setAuditSearch] = useState('');
-  const [severityFilter, setSeverityFilter] = useState<'all' | 'info' | 'warning' | 'critical'>('all');
-  const [auditPage, setAuditPage] = useState(1);
 
-  const [newSchoolName, setNewSchoolName] = useState('');
-  const [newSchoolCode, setNewSchoolCode] = useState('');
-  const [newSchoolLevel, setNewSchoolLevel] = useState<SchoolLevel>('Combined');
-  const [newSchoolDistrict, setNewSchoolDistrict] = useState('Mansa');
-  const [newSchoolProvince, setNewSchoolProvince] = useState('Luapula');
+  // School management state
+  const [schoolModalOpen, setSchoolModalOpen] = useState(false);
+  const [editingSchool, setEditingSchool] = useState<School | null>(null);
+  const [viewingSchoolId, setViewingSchoolId] = useState<number | null>(null);
+  const [schoolSearch, setSchoolSearch] = useState('');
+  const [schoolLevelFilter, setSchoolLevelFilter] = useState<'all' | SchoolLevel>('all');
+  const debouncedSchoolSearch = useDebouncedValue(schoolSearch, 200);
 
+  // User provisioning & directory filter state
   const [newUserName, setNewUserName] = useState('');
   const [newUserEmail, setNewUserEmail] = useState('');
-  const [newUserRole, setNewUserRole] = useState<UserRole>('debs_officer');
+  const [newUserPhone, setNewUserPhone] = useState('');
+  const [newUserRole, setNewUserRole] = useState<UserRole>('headteacher');
+  const [newUserSchoolId, setNewUserSchoolId] = useState('');
+  const [newUserProvince, setNewUserProvince] = useState('');
+  const [newUserDistrict, setNewUserDistrict] = useState('');
+  const [newUserPassword, setNewUserPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [newUserMustChange, setNewUserMustChange] = useState(true);
+  const [creatingUser, setCreatingUser] = useState(false);
 
+  const [userSearch, setUserSearch] = useState('');
+  const [userRoleFilter, setUserRoleFilter] = useState<'all' | UserRole>('all');
+  const debouncedUserSearch = useDebouncedValue(userSearch, 200);
+
+  // Audit state
+  const [auditSearch, setAuditSearch] = useState('');
+  const [severityFilter, setSeverityFilter] = useState<'all' | 'info' | 'warning' | 'critical'>(
+    'all'
+  );
+  const [auditPage, setAuditPage] = useState(1);
   const debouncedAuditSearch = useDebouncedValue(auditSearch, 200);
+
+  const viewingSchool = useMemo(
+    () => (viewingSchoolId !== null ? db.schools.find((s) => s.id === viewingSchoolId) ?? null : null),
+    [db.schools, viewingSchoolId]
+  );
+
+  const filteredSchools = useMemo(() => {
+    const q = debouncedSchoolSearch.trim().toLowerCase();
+    return db.schools.filter((s) => {
+      if (schoolLevelFilter !== 'all' && s.level !== schoolLevelFilter) return false;
+      if (!q) return true;
+      return (
+        s.name.toLowerCase().includes(q) ||
+        s.code.toLowerCase().includes(q) ||
+        s.district.toLowerCase().includes(q) ||
+        s.province.toLowerCase().includes(q)
+      );
+    });
+  }, [db.schools, debouncedSchoolSearch, schoolLevelFilter]);
+
+  const filteredUsers = useMemo(() => {
+    const q = debouncedUserSearch.trim().toLowerCase();
+    return db.users.filter((u) => {
+      if (userRoleFilter !== 'all' && u.role !== userRoleFilter) return false;
+      if (!q) return true;
+      const schoolName = u.schoolId
+        ? db.schools.find((s) => s.id === u.schoolId)?.name.toLowerCase() ?? ''
+        : '';
+      return (
+        u.fullName.toLowerCase().includes(q) ||
+        u.email.toLowerCase().includes(q) ||
+        (u.district?.toLowerCase().includes(q) ?? false) ||
+        (u.province?.toLowerCase().includes(q) ?? false) ||
+        schoolName.includes(q)
+      );
+    });
+  }, [db.users, db.schools, debouncedUserSearch, userRoleFilter]);
 
   const filteredLogs = useMemo(() => {
     const q = debouncedAuditSearch.trim().toLowerCase();
@@ -71,64 +147,110 @@ export default function SystemAdminPortal() {
   const pageSize = 8;
   const pagedLogs = filteredLogs.slice((auditPage - 1) * pageSize, auditPage * pageSize);
 
-  const handleAddSchool = (e: React.FormEvent) => {
-    e.preventDefault();
-    const name = newSchoolName.trim();
-    const code = newSchoolCode.trim();
-    if (!name || !code) {
-      notify('Enter both School Name and EMIS/Center Code.', 'warning');
-      return;
+  const assignableRoles = getAssignableRolesForActor('system_admin');
+  const needsSchool = isSchoolScopedRole(newUserRole);
+  const needsProvince = newUserRole === 'provincial_officer' || newUserRole === 'debs_officer';
+  const needsDistrict = newUserRole === 'debs_officer';
+
+  const getUserScopeLabel = (u: UserAccount): string => {
+    if (isSchoolScopedRole(u.role)) {
+      const sch = db.schools.find((s) => s.id === u.schoolId);
+      return sch ? `${sch.name} (${sch.code})` : 'Unassigned school';
     }
-    if (db.schools.some((s) => s.code.toLowerCase() === code.toLowerCase())) {
-      notify(`School EMIS code "${code}" is already registered.`, 'error');
-      return;
+    if (u.role === 'debs_officer') {
+      return [u.district, u.province].filter(Boolean).join(', ') || 'District';
     }
-    const school: School = {
-      id: Math.max(100, ...db.schools.map((s) => s.id)) + 1,
-      code,
-      name,
-      level: newSchoolLevel,
-      district: newSchoolDistrict.trim() || 'Lusaka',
-      province: newSchoolProvince.trim() || 'Lusaka',
-      pricingPlan: 'First Plan',
-      paymentStatus: 'Paid',
-      complianceScore: 100,
-      gradeSetupDone: true,
-      lastSyncAt: new Date().toISOString(),
-      syncStatus: 'Synced',
-      studentCount: 0,
-      teacherCount: 0,
-    };
-    upsertSchool(school);
-    setNewSchoolName('');
-    setNewSchoolCode('');
+    if (u.role === 'provincial_officer') {
+      return u.province ? `${u.province} Province` : 'Province';
+    }
+    return ROLE_DEFINITIONS[u.role].scope;
   };
 
-  const handleCreateUser = (e: React.FormEvent) => {
+  const handleOpenAddSchoolStaff = (school: School, role: UserRole) => {
+    setViewingSchoolId(null);
+    setNewUserRole(role);
+    setNewUserSchoolId(String(school.id));
+    setNewUserProvince(school.province);
+    setNewUserDistrict(school.district);
+    setActiveTab('rbac');
+  };
+
+  const handleGenerateUserPassword = () => {
+    setNewUserPassword(generateStrongPassword(12));
+    setShowNewPassword(true);
+  };
+
+  const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
     const name = newUserName.trim();
-    const email = newUserEmail.trim();
-    if (!name || !email) {
-      notify('Enter both full name and email address.', 'warning');
+    const email = newUserEmail.trim().toLowerCase();
+    if (!name || !email || !email.includes('@')) {
+      notify('Enter both full name and a valid email address.', 'warning');
       return;
     }
-    if (db.users.some((u) => u.email.toLowerCase() === email.toLowerCase())) {
+    if (db.users.some((u) => u.email.toLowerCase() === email)) {
       notify(`Account email "${email}" already exists.`, 'error');
       return;
     }
-    const user: UserAccount = {
-      id: `usr_${Date.now()}`,
-      fullName: name,
-      email,
-      role: newUserRole,
-      province: 'Luapula',
-      district: 'Mansa',
-      schoolId: newUserRole === 'school_it' || newUserRole === 'teacher' ? 5 : undefined,
-      active: true,
-    };
-    upsertUser(user);
-    setNewUserName('');
-    setNewUserEmail('');
+    if (needsSchool && !newUserSchoolId) {
+      notify('Select a registered school for this account.', 'warning');
+      return;
+    }
+    if (needsProvince && !newUserProvince.trim()) {
+      notify('Enter the assigned province.', 'warning');
+      return;
+    }
+    if (needsDistrict && !newUserDistrict.trim()) {
+      notify('Enter the assigned district.', 'warning');
+      return;
+    }
+    if (newUserPassword) {
+      const strength = getPasswordStrength(newUserPassword);
+      if (newUserPassword.length < 8 || strength.score < 2) {
+        notify('Use a stronger password (8+ chars with letters, numbers, or symbols).', 'warning');
+        return;
+      }
+    }
+
+    const schoolIdNum = needsSchool ? Number(newUserSchoolId) : undefined;
+    const matchedSchool = schoolIdNum ? db.schools.find((s) => s.id === schoolIdNum) : undefined;
+
+    setCreatingUser(true);
+    try {
+      const user: UserAccount = {
+        id: `usr_${Date.now()}`,
+        fullName: name,
+        email,
+        phoneNumber: newUserPhone.trim() || undefined,
+        role: newUserRole,
+        schoolId: schoolIdNum,
+        province: needsSchool
+          ? matchedSchool?.province
+          : needsProvince
+          ? newUserProvince.trim()
+          : undefined,
+        district: needsSchool
+          ? matchedSchool?.district
+          : needsDistrict
+          ? newUserDistrict.trim()
+          : undefined,
+        mustChangePassword: newUserPassword ? newUserMustChange : false,
+        active: true,
+      };
+      if (newUserPassword) {
+        const salt = generateSalt();
+        user.passwordSalt = salt;
+        user.passwordHash = await hashPassword(newUserPassword, salt);
+      }
+      if (upsertUser(user)) {
+        setNewUserName('');
+        setNewUserEmail('');
+        setNewUserPhone('');
+        setNewUserPassword('');
+      }
+    } finally {
+      setCreatingUser(false);
+    }
   };
 
   return (
@@ -137,28 +259,36 @@ export default function SystemAdminPortal() {
       activeTab={activeTab}
       onTabChange={setActiveTab}
       portalTitle="System Administration Portal"
-      portalSubtitle="Global Platform Governance, Calendar, RBAC & Disaster Recovery"
+      portalSubtitle="Schools, Leadership Accounts, Calendar, RBAC & Disaster Recovery"
     >
       {activeTab === 'overview' && (
         <div className="space-y-6">
           {/* KPI Strip */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+            <button
+              type="button"
+              onClick={() => setActiveTab('schools')}
+              className="text-left rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 hover:border-blue-300 dark:hover:border-blue-700 transition-colors"
+            >
               <p className="text-xs text-slate-500 dark:text-slate-400">Registered Schools</p>
               <p className="text-2xl font-extrabold font-mono-num mt-1">{db.schools.length}</p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                Primary, Secondary & Combined
+              <p className="text-[11px] text-blue-700 dark:text-blue-400 font-semibold mt-1">
+                Manage Registry →
               </p>
-            </div>
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('rbac')}
+              className="text-left rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 hover:border-blue-300 dark:hover:border-blue-700 transition-colors"
+            >
               <p className="text-xs text-slate-500 dark:text-slate-400">Active User Accounts</p>
               <p className="text-2xl font-extrabold font-mono-num mt-1">
                 {db.users.filter((u) => u.active).length}
               </p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                Across 7 RBAC tiers
+              <p className="text-[11px] text-blue-700 dark:text-blue-400 font-semibold mt-1">
+                Manage Users →
               </p>
-            </div>
+            </button>
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
               <p className="text-xs text-slate-500 dark:text-slate-400">Learner Enrollments</p>
               <p className="text-2xl font-extrabold font-mono-num mt-1">{db.students.length}</p>
@@ -253,7 +383,9 @@ export default function SystemAdminPortal() {
                   />
                 </label>
                 <label className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 cursor-pointer">
-                  <span className="font-semibold">Publish Official Result Slips to Student & Parent Portals</span>
+                  <span className="font-semibold">
+                    Publish Official Result Slips to Student & Parent Portals
+                  </span>
                   <input
                     type="checkbox"
                     checked={db.calendar.resultsPublished}
@@ -264,76 +396,205 @@ export default function SystemAdminPortal() {
               </div>
             </div>
 
-            {/* Register School */}
-            <form
-              onSubmit={handleAddSchool}
-              className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4"
-            >
-              <h2 className="text-base font-bold flex items-center gap-2">
-                <Plus className="w-4 h-4 text-blue-600" />
-                Register Institution
-              </h2>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                <label className="sm:col-span-2 block font-semibold text-slate-700 dark:text-slate-300">
-                  School Name
-                  <input
-                    type="text"
-                    required
-                    value={newSchoolName}
-                    onChange={(e) => setNewSchoolName(e.target.value)}
-                    className="mt-1 w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-                  />
-                </label>
-                <label className="block font-semibold text-slate-700 dark:text-slate-300">
-                  EMIS / Center Code
-                  <input
-                    type="text"
-                    required
-                    value={newSchoolCode}
-                    onChange={(e) => setNewSchoolCode(e.target.value)}
-                    className="mt-1 w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono-num"
-                  />
-                </label>
-                <label className="block font-semibold text-slate-700 dark:text-slate-300">
-                  Education Level
-                  <select
-                    value={newSchoolLevel}
-                    onChange={(e) => setNewSchoolLevel(e.target.value as SchoolLevel)}
-                    className="mt-1 w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-                  >
-                    <option value="Primary">Primary (CBC G1–6 · OBC G1–7)</option>
-                    <option value="Secondary">Secondary (CBC Forms 1–6 · OBC G10–12)</option>
-                    <option value="Combined">Combined Primary & Secondary</option>
-                  </select>
-                </label>
-                <label className="block font-semibold text-slate-700 dark:text-slate-300">
-                  District
-                  <input
-                    type="text"
-                    value={newSchoolDistrict}
-                    onChange={(e) => setNewSchoolDistrict(e.target.value)}
-                    className="mt-1 w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-                  />
-                </label>
-                <label className="block font-semibold text-slate-700 dark:text-slate-300">
-                  Province
-                  <input
-                    type="text"
-                    value={newSchoolProvince}
-                    onChange={(e) => setNewSchoolProvince(e.target.value)}
-                    className="mt-1 w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-                  />
-                </label>
+            {/* Quick Administration Actions */}
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col justify-between gap-4">
+              <div className="space-y-3">
+                <h2 className="text-base font-bold flex items-center gap-2">
+                  <Building2 className="w-4 h-4 text-blue-600" />
+                  Schools & Leadership Setup
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Register schools, assign Headteachers and School IT officers, and add Provincial (PEO) or District (DEBS) accounts. Once assigned, each school manages its own staff, teachers, students, and parents.
+                </p>
+                <div className="grid grid-cols-2 gap-2.5 text-xs">
+                  <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3">
+                    <p className="text-slate-500">Headteachers</p>
+                    <p className="text-lg font-extrabold font-mono-num mt-0.5">
+                      {db.users.filter((u) => u.role === 'headteacher').length}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3">
+                    <p className="text-slate-500">School IT Officers</p>
+                    <p className="text-lg font-extrabold font-mono-num mt-0.5">
+                      {db.users.filter((u) => u.role === 'school_it').length}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3">
+                    <p className="text-slate-500">PEO Officers</p>
+                    <p className="text-lg font-extrabold font-mono-num mt-0.5">
+                      {db.users.filter((u) => u.role === 'provincial_officer').length}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3">
+                    <p className="text-slate-500">DEBS Officers</p>
+                    <p className="text-lg font-extrabold font-mono-num mt-0.5">
+                      {db.users.filter((u) => u.role === 'debs_officer').length}
+                    </p>
+                  </div>
+                </div>
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingSchool(null);
+                    setSchoolModalOpen(true);
+                  }}
+                  className="min-h-[42px] px-4 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                >
+                  <Plus className="w-4 h-4" />
+                  Register New School
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('rbac')}
+                  className="min-h-[42px] px-4 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 text-blue-800 dark:text-blue-200 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  Add Leadership Account
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'schools' && (
+        <div className="space-y-5">
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold">
+                  Registered Schools ({filteredSchools.length})
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Register schools, view details, edit information, and assign Headteachers or School IT officers.
+                </p>
+              </div>
               <button
-                type="submit"
-                className="w-full min-h-[42px] rounded-xl bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 transition-colors"
+                type="button"
+                onClick={() => {
+                  setEditingSchool(null);
+                  setSchoolModalOpen(true);
+                }}
+                className="min-h-[40px] px-4 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0"
               >
-                Add School to Registry
+                <Plus className="w-4 h-4" />
+                Register School
               </button>
-            </form>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="search"
+                  value={schoolSearch}
+                  onChange={(e) => setSchoolSearch(e.target.value)}
+                  placeholder="Search name, EMIS code, district, or province..."
+                  className="w-full min-h-[38px] pl-9 pr-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                />
+              </div>
+              <select
+                value={schoolLevelFilter}
+                onChange={(e) => setSchoolLevelFilter(e.target.value as 'all' | SchoolLevel)}
+                className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+              >
+                <option value="all">All Levels</option>
+                <option value="Primary">Primary</option>
+                <option value="Secondary">Secondary</option>
+                <option value="Combined">Combined</option>
+              </select>
+            </div>
+
+            {filteredSchools.length === 0 ? (
+              <p className="text-xs text-slate-500 py-8 text-center">
+                No registered schools match this filter.
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                      <th className="py-2.5 pr-3 font-semibold">School & EMIS</th>
+                      <th className="py-2.5 px-3 font-semibold">Location</th>
+                      <th className="py-2.5 px-3 font-semibold">Leadership</th>
+                      <th className="py-2.5 px-3 font-semibold">Plan & Status</th>
+                      <th className="py-2.5 pl-3 font-semibold text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {filteredSchools.map((s) => {
+                      const ht = db.users.find(
+                        (u) => u.schoolId === s.id && u.role === 'headteacher'
+                      );
+                      const it = db.users.find(
+                        (u) => u.schoolId === s.id && u.role === 'school_it'
+                      );
+                      return (
+                        <tr key={s.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                          <td className="py-3 pr-3">
+                            <p className="font-bold text-slate-900 dark:text-slate-100">{s.name}</p>
+                            <p className="text-[11px] text-slate-500 font-mono-num">
+                              {s.code} · {s.level}
+                            </p>
+                          </td>
+                          <td className="py-3 px-3 text-slate-600 dark:text-slate-300">
+                            {s.district}, {s.province}
+                          </td>
+                          <td className="py-3 px-3 space-y-0.5 text-[11px]">
+                            <p className={ht ? 'text-slate-800 dark:text-slate-200' : 'text-slate-400'}>
+                              Head: {ht ? ht.fullName : 'Unassigned'}
+                            </p>
+                            <p className={it ? 'text-slate-800 dark:text-slate-200' : 'text-slate-400'}>
+                              IT: {it ? it.fullName : 'Unassigned'}
+                            </p>
+                          </td>
+                          <td className="py-3 px-3">
+                            <p className="font-medium">{s.pricingPlan}</p>
+                            <span
+                              className={`text-[11px] font-semibold ${
+                                s.paymentStatus === 'Paid'
+                                  ? 'text-emerald-700 dark:text-emerald-400'
+                                  : s.paymentStatus === 'Partially Paid'
+                                  ? 'text-amber-700 dark:text-amber-400'
+                                  : 'text-red-700 dark:text-red-400'
+                              }`}
+                            >
+                              {s.paymentStatus}
+                            </span>
+                          </td>
+                          <td className="py-3 pl-3 text-right">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setViewingSchoolId(s.id)}
+                                className="px-2.5 py-1.5 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-[11px] font-semibold text-blue-800 dark:text-blue-200 inline-flex items-center gap-1"
+                              >
+                                <UserCheck className="w-3 h-3" />
+                                View
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingSchool(s);
+                                  setSchoolModalOpen(true);
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1"
+                              >
+                                <Pencil className="w-3 h-3" />
+                                Edit
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -343,10 +604,71 @@ export default function SystemAdminPortal() {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             <form
               onSubmit={handleCreateUser}
-              className="lg:col-span-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3.5"
+              className="lg:col-span-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3.5 text-xs"
             >
-              <h2 className="text-base font-bold">Provision Role Account</h2>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+              <h2 className="text-base font-bold">Provision Account</h2>
+
+              <label className="block font-semibold text-slate-700 dark:text-slate-300">
+                Role
+                <select
+                  value={newUserRole}
+                  onChange={(e) => setNewUserRole(e.target.value as UserRole)}
+                  className="mt-1 w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                >
+                  {assignableRoles.map((roleKey) => (
+                    <option key={roleKey} value={roleKey}>
+                      {ROLE_DEFINITIONS[roleKey].label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              {needsSchool && (
+                <label className="block font-semibold text-slate-700 dark:text-slate-300">
+                  Assigned School
+                  <select
+                    required
+                    value={newUserSchoolId}
+                    onChange={(e) => setNewUserSchoolId(e.target.value)}
+                    className="mt-1 w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                  >
+                    <option value="">-- Select School --</option>
+                    {db.schools.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({s.code})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              {needsProvince && (
+                <label className="block font-semibold text-slate-700 dark:text-slate-300">
+                  Province
+                  <input
+                    type="text"
+                    required
+                    value={newUserProvince}
+                    onChange={(e) => setNewUserProvince(e.target.value)}
+                    className="mt-1 w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                  />
+                </label>
+              )}
+
+              {needsDistrict && (
+                <label className="block font-semibold text-slate-700 dark:text-slate-300">
+                  District
+                  <input
+                    type="text"
+                    required
+                    value={newUserDistrict}
+                    onChange={(e) => setNewUserDistrict(e.target.value)}
+                    className="mt-1 w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                  />
+                </label>
+              )}
+
+              <label className="block font-semibold text-slate-700 dark:text-slate-300">
                 Full Name
                 <input
                   type="text"
@@ -356,7 +678,8 @@ export default function SystemAdminPortal() {
                   className="mt-1 w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
                 />
               </label>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+
+              <label className="block font-semibold text-slate-700 dark:text-slate-300">
                 Email Address
                 <input
                   type="email"
@@ -366,31 +689,77 @@ export default function SystemAdminPortal() {
                   className="mt-1 w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
                 />
               </label>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Assigned Role
-                <select
-                  value={newUserRole}
-                  onChange={(e) => setNewUserRole(e.target.value as UserRole)}
+
+              <label className="block font-semibold text-slate-700 dark:text-slate-300">
+                Phone Number (optional)
+                <input
+                  type="tel"
+                  value={newUserPhone}
+                  onChange={(e) => setNewUserPhone(e.target.value)}
                   className="mt-1 w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-                >
-                  {Object.values(ROLE_DEFINITIONS).map((r) => (
-                    <option key={r.role} value={r.role}>
-                      {r.label}
-                    </option>
-                  ))}
-                </select>
+                />
               </label>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-700 dark:text-slate-300">
+                    Initial Password (optional)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleGenerateUserPassword}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 dark:text-blue-400 hover:underline"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    Generate
+                  </button>
+                </div>
+                <div className="relative">
+                  <input
+                    type={showNewPassword ? 'text' : 'password'}
+                    value={newUserPassword}
+                    onChange={(e) => setNewUserPassword(e.target.value)}
+                    autoComplete="new-password"
+                    className="w-full min-h-[40px] pl-3 pr-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPassword((v) => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                    aria-label={showNewPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                <PasswordStrengthMeter password={newUserPassword} />
+              </div>
+
+              {newUserPassword && (
+                <label className="inline-flex items-center gap-2 text-slate-700 dark:text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={newUserMustChange}
+                    onChange={(e) => setNewUserMustChange(e.target.checked)}
+                    className="rounded border-slate-300 accent-blue-600"
+                  />
+                  Require change on first login
+                </label>
+              )}
+
               <button
                 type="submit"
-                className="w-full min-h-[42px] rounded-xl bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800"
+                disabled={creatingUser}
+                className="w-full min-h-[42px] rounded-xl bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 disabled:opacity-60"
               >
-                Create Account
+                {creatingUser ? 'Creating...' : 'Create Account'}
               </button>
             </form>
 
             <div className="lg:col-span-8 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-base font-bold">Active RBAC Accounts ({db.users.length})</h2>
+                <h2 className="text-base font-bold">
+                  Directory Accounts ({filteredUsers.length})
+                </h2>
                 <button
                   type="button"
                   onClick={() => setManageCredentialsOpen(true)}
@@ -400,26 +769,56 @@ export default function SystemAdminPortal() {
                   My Profile & Password
                 </button>
               </div>
+
+              <div className="flex flex-col sm:flex-row gap-2.5">
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="search"
+                    value={userSearch}
+                    onChange={(e) => setUserSearch(e.target.value)}
+                    placeholder="Search name, email, school, district, or province..."
+                    className="w-full min-h-[38px] pl-9 pr-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                  />
+                </div>
+                <select
+                  value={userRoleFilter}
+                  onChange={(e) => setUserRoleFilter(e.target.value as 'all' | UserRole)}
+                  className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                >
+                  <option value="all">All Roles</option>
+                  {Object.values(ROLE_DEFINITIONS).map((r) => (
+                    <option key={r.role} value={r.role}>
+                      {r.shortLabel}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs border-collapse">
                   <thead>
                     <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
                       <th className="py-2 pr-3 font-semibold">User</th>
                       <th className="py-2 px-3 font-semibold">Role</th>
-                      <th className="py-2 px-3 font-semibold">Scope</th>
+                      <th className="py-2 px-3 font-semibold">Assigned Scope</th>
                       <th className="py-2 px-3 font-semibold text-right">Status</th>
                       <th className="py-2 pl-3 font-semibold text-right">Account</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {db.users.map((u) => (
+                    {filteredUsers.map((u) => (
                       <tr key={u.id}>
                         <td className="py-2.5 pr-3">
-                          <p className="font-semibold text-slate-900 dark:text-slate-100">{u.fullName}</p>
+                          <p className="font-semibold text-slate-900 dark:text-slate-100">
+                            {u.fullName}
+                          </p>
                           <p className="text-[11px] text-slate-500">{u.email}</p>
                         </td>
-                        <td className="py-2.5 px-3 font-medium">{ROLE_DEFINITIONS[u.role].shortLabel}</td>
-                        <td className="py-2.5 px-3 text-slate-500">{ROLE_DEFINITIONS[u.role].scope}</td>
+                        <td className="py-2.5 px-3 font-medium">
+                          {ROLE_DEFINITIONS[u.role].shortLabel}
+                        </td>
+                        <td className="py-2.5 px-3 text-slate-500">{getUserScopeLabel(u)}</td>
                         <td className="py-2.5 px-3 text-right">
                           <button
                             type="button"
@@ -467,9 +866,12 @@ export default function SystemAdminPortal() {
           {/* Permission Matrix Reference */}
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
             <h3 className="text-sm font-bold">Enterprise RBAC Permission Matrix</h3>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
               {Object.values(ROLE_DEFINITIONS).map((def) => (
-                <div key={def.role} className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-1.5">
+                <div
+                  key={def.role}
+                  className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-1.5"
+                >
                   <p className="font-bold text-slate-900 dark:text-slate-100">{def.label}</p>
                   <p className="text-[11px] text-slate-500">{def.description}</p>
                   <p className="text-[11px] font-mono-num text-blue-700 dark:text-blue-400 pt-1">
@@ -533,8 +935,12 @@ export default function SystemAdminPortal() {
                       {formatDateTime(log.timestamp)}
                     </td>
                     <td className="py-2.5 px-3">
-                      <p className="font-semibold text-slate-900 dark:text-slate-100">{log.actorName}</p>
-                      <p className="text-[11px] text-slate-500">{ROLE_DEFINITIONS[log.actorRole].shortLabel}</p>
+                      <p className="font-semibold text-slate-900 dark:text-slate-100">
+                        {log.actorName}
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        {ROLE_DEFINITIONS[log.actorRole].shortLabel}
+                      </p>
                     </td>
                     <td className="py-2.5 px-3">
                       <span
@@ -557,11 +963,43 @@ export default function SystemAdminPortal() {
             </table>
           </div>
 
-          <Pagination page={auditPage} pageSize={pageSize} total={filteredLogs.length} onPageChange={setAuditPage} />
+          <Pagination
+            page={auditPage}
+            pageSize={pageSize}
+            total={filteredLogs.length}
+            onPageChange={setAuditPage}
+          />
         </div>
       )}
 
       {activeTab === 'backup' && <BackupRestorePanel scope="global" />}
+
+      {schoolModalOpen && (
+        <SchoolFormModal
+          school={editingSchool}
+          onClose={() => {
+            setSchoolModalOpen(false);
+            setEditingSchool(null);
+          }}
+        />
+      )}
+
+      {viewingSchool && (
+        <SchoolDetailsModal
+          school={viewingSchool}
+          onClose={() => setViewingSchoolId(null)}
+          onEditSchool={(s) => {
+            setViewingSchoolId(null);
+            setEditingSchool(s);
+            setSchoolModalOpen(true);
+          }}
+          onProvisionSchoolUser={handleOpenAddSchoolStaff}
+          onEditUser={(u) => {
+            setViewingSchoolId(null);
+            setEditingUser(u);
+          }}
+        />
+      )}
 
       <ConfirmDialog
         open={confirmResetOpen}

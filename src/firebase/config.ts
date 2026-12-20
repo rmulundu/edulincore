@@ -13,12 +13,11 @@ const app = initializeApp(firebaseConfig);
 
 function createFirestoreClient(): Firestore {
   try {
-    // Force long-polling to prevent WebChannel 10s stalls inside sandboxed iframes and school/corporate proxies
+    // Auto-detect buffering proxies: uses fast WebChannel streaming when available and falls back to long-polling only when needed
     return initializeFirestore(
       app,
       {
-        experimentalForceLongPolling: true,
-        experimentalLongPollingOptions: { timeoutSeconds: 30 },
+        experimentalAutoDetectLongPolling: true,
         ignoreUndefinedProperties: true,
       },
       firebaseConfig.firestoreDatabaseId
@@ -96,12 +95,20 @@ export async function testConnection(): Promise<boolean> {
     await getDocFromServer(doc(db, 'test', 'connection'));
     return true;
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
+    const code = typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code)
+      : '';
+    const message = error instanceof Error ? error.message.toLowerCase() : '';
+    if (
+      code === 'unavailable' ||
+      code === 'deadline-exceeded' ||
+      message.includes('the client is offline') ||
+      message.includes('could not reach cloud firestore')
+    ) {
       return false;
     }
     // Permission denied / not found still confirms the Firestore server responded
-    return true;
+    return code === 'permission-denied' || code === 'not-found';
   }
 }
 
-void testConnection();

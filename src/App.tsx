@@ -5,6 +5,7 @@ import { PortalSkeleton } from './components/Skeleton';
 import { canAccessPortal } from './services/rbacService';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FirstLoginSetupModal } from './components/FirstLoginSetupModal';
+import { InactivityWarningModal } from './components/InactivityWarningModal';
 
 const SystemAdminPortal = lazy(() => import('./portals/SystemAdminPortal'));
 const ProvincialPortal = lazy(() => import('./portals/ProvincialPortal'));
@@ -15,14 +16,13 @@ const StudentPortal = lazy(() => import('./portals/StudentPortal'));
 const ParentsPortal = lazy(() => import('./portals/ParentsPortal'));
 
 function PortalRouter() {
-  const { currentUser } = useAppDatabase();
+  const { currentUser, inactivitySecondsLeft, staySignedIn, logout } = useAppDatabase();
 
   if (!currentUser) {
     return <LandingAuthView />;
   }
 
-  const requiresFirstLoginSetup =
-    currentUser.role === 'system_admin' && currentUser.mustChangePassword === true;
+  const requiresFirstLoginSetup = currentUser.mustChangePassword === true;
 
   return (
     <Suspense
@@ -35,11 +35,20 @@ function PortalRouter() {
       {canAccessPortal(currentUser, 'system_admin') && <SystemAdminPortal />}
       {canAccessPortal(currentUser, 'provincial_officer') && <ProvincialPortal />}
       {canAccessPortal(currentUser, 'debs_officer') && <DebsPortal />}
-      {canAccessPortal(currentUser, 'school_it') && <SchoolItPortal />}
+      {(canAccessPortal(currentUser, 'headteacher') || canAccessPortal(currentUser, 'school_it')) && (
+        <SchoolItPortal />
+      )}
       {canAccessPortal(currentUser, 'teacher') && <TeacherPortal />}
       {canAccessPortal(currentUser, 'student') && <StudentPortal />}
       {canAccessPortal(currentUser, 'parent') && <ParentsPortal />}
       {requiresFirstLoginSetup && <FirstLoginSetupModal mode="first_login" />}
+      {inactivitySecondsLeft !== null && (
+        <InactivityWarningModal
+          secondsLeft={inactivitySecondsLeft}
+          onStaySignedIn={staySignedIn}
+          onSignOut={() => logout('manual')}
+        />
+      )}
     </Suspense>
   );
 }

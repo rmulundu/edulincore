@@ -2,6 +2,7 @@ export type UserRole =
   | 'system_admin'
   | 'provincial_officer'
   | 'debs_officer'
+  | 'headteacher'
   | 'school_it'
   | 'teacher'
   | 'student'

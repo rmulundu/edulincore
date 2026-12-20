@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Cloud, CloudUpload, Loader2, LogOut } from 'lucide-react';
 import { useAppDatabase } from '../hooks/useAppDatabase';
 
@@ -14,24 +15,36 @@ export function CloudSyncCard({ compact = false }: CloudSyncCardProps) {
     signOutGoogle,
     pushLocalToCloud,
   } = useAppDatabase();
+  const [rememberDevice, setRememberDevice] = useState(false);
 
   if (!firebaseUser) {
     return (
-      <button
-        type="button"
-        onClick={() => void signInWithGoogle()}
-        disabled={cloudBusy}
-        className={`w-full ${
-          compact ? 'min-h-[38px] px-3 text-xs' : 'min-h-[42px] px-3.5 text-sm'
-        } rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-60`}
-      >
-        {cloudBusy ? (
-          <Loader2 className="w-4 h-4 animate-spin text-blue-600 dark:text-blue-400" />
-        ) : (
-          <Cloud className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-        )}
-        <span>{compact ? 'Connect Cloud Sync' : 'Connect Google for Live Cloud Sync'}</span>
-      </button>
+      <div className="space-y-1.5">
+        <button
+          type="button"
+          onClick={() => void signInWithGoogle({ remember: rememberDevice })}
+          disabled={cloudBusy}
+          className={`w-full ${
+            compact ? 'min-h-[38px] px-3 text-xs' : 'min-h-[42px] px-3.5 text-sm'
+          } rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-60`}
+        >
+          {cloudBusy ? (
+            <Loader2 className="w-4 h-4 animate-spin text-blue-600 dark:text-blue-400" />
+          ) : (
+            <Cloud className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+          )}
+          <span>{compact ? 'Connect Cloud Sync' : 'Connect Google for Live Cloud Sync'}</span>
+        </button>
+        <label className="flex items-center justify-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400 cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={rememberDevice}
+            onChange={(e) => setRememberDevice(e.target.checked)}
+            className="rounded border-slate-300 accent-blue-600"
+          />
+          Remember device
+        </label>
+      </div>
     );
   }
 

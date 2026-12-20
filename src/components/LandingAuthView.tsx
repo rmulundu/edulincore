@@ -34,8 +34,40 @@ import { verifyPasswordHash } from '../utils/passwordUtils';
 type AuthScreen = 'landing' | 'school_login' | 'admin_login' | 'forgot_password';
 type AdminRoleOption = 'system_admin' | 'provincial_officer' | 'debs_officer';
 
+function GoogleIcon() {
+  return (
+    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.95-1.07 7.93-2.9l-3.87-3c-1.07.72-2.44 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.28v3.1A12 12 0 0 0 12 24z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.28 14.3a7.18 7.18 0 0 1 0-4.6V6.6H1.28a12 12 0 0 0 0 10.8l4-3.1z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.75c1.76 0 3.34.61 4.58 1.8l3.43-3.43C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.6l4 3.1c.95-2.84 3.6-4.95 6.72-4.95z"
+      />
+    </svg>
+  );
+}
+
 export function LandingAuthView() {
-  const { db, loginByUserId, notify } = useAppDatabase();
+  const {
+    db,
+    loginByUserId,
+    signInWithGoogle,
+    signOutGoogle,
+    cloudBusy,
+    notify,
+    sessionExpiredNotice,
+    clearSessionExpiredNotice,
+  } = useAppDatabase();
   const { theme, toggleTheme } = useTheme();
 
   const initialRoute = useMemo(
@@ -67,6 +99,7 @@ export function LandingAuthView() {
     const handleHashChange = () => {
       const parsed = parsePortalHash(window.location.hash);
       setAuthError(null);
+      setPassword('');
       setScreen(parsed.screen);
       if (parsed.screen === 'school_login') {
         setSelectedRole(parsed.role);
@@ -81,6 +114,7 @@ export function LandingAuthView() {
   const openPortalEntry = (entry: PortalRouteMeta) => {
     setMobileMenuOpen(false);
     setAuthError(null);
+    setPassword('');
     setPortalHash(`#/${entry.slug}`);
     if (entry.category === 'admin') {
       setAdminRole(entry.role as AdminRoleOption);
@@ -95,6 +129,7 @@ export function LandingAuthView() {
   const openSchoolLogin = (role?: UserRole | '') => {
     setMobileMenuOpen(false);
     setAuthError(null);
+    setPassword('');
     const nextRole = role ?? '';
     setSelectedRole(nextRole);
     setScreen('school_login');
@@ -104,6 +139,7 @@ export function LandingAuthView() {
   const openAdminLogin = (role?: AdminRoleOption) => {
     setMobileMenuOpen(false);
     setAuthError(null);
+    setPassword('');
     const nextRole = role ?? adminRole;
     setAdminRole(nextRole);
     setScreen('admin_login');
@@ -113,12 +149,14 @@ export function LandingAuthView() {
   const goLanding = () => {
     setMobileMenuOpen(false);
     setAuthError(null);
+    setPassword('');
     setScreen('landing');
     setPortalHash('#/');
   };
 
   const goForgotPassword = () => {
     setAuthError(null);
+    setPassword('');
     setScreen('forgot_password');
     setPortalHash('#/forgot-password');
   };
@@ -181,6 +219,10 @@ export function LandingAuthView() {
     }
 
     if (matched.passwordHash && matched.passwordSalt) {
+      if (!password) {
+        setAuthError('Please enter your password.');
+        return;
+      }
       const ok = await verifyPasswordHash(password, matched.passwordSalt, matched.passwordHash);
       if (!ok) {
         setAuthError('Incorrect password for this account.');
@@ -189,7 +231,8 @@ export function LandingAuthView() {
       }
     }
 
-    loginByUserId(matched.id);
+    clearSessionExpiredNotice();
+    loginByUserId(matched.id, { remember: rememberDevice });
   };
 
   const handleAdminSignIn = async (e: React.FormEvent) => {
@@ -229,7 +272,51 @@ export function LandingAuthView() {
       }
     }
 
-    loginByUserId(matched.id);
+    clearSessionExpiredNotice();
+    loginByUserId(matched.id, { remember: rememberDevice });
+  };
+
+  const handleGooglePortalSignIn = async (scope: 'school' | 'admin') => {
+    setAuthError(null);
+    const googleUser = await signInWithGoogle({ remember: rememberDevice });
+    if (!googleUser) return;
+
+    if (!googleUser.email || !googleUser.emailVerified) {
+      setAuthError('Please use a verified Google account.');
+      await signOutGoogle({ silent: true });
+      return;
+    }
+
+    const needle = googleUser.email.trim().toLowerCase();
+    const matched = db.users.find((u) => {
+      if (!u.active) return false;
+      if (u.email.toLowerCase() !== needle) return false;
+      if (scope === 'admin') {
+        return u.role === adminRole;
+      }
+      if (u.role === 'system_admin' || u.role === 'provincial_officer' || u.role === 'debs_officer') {
+        return false;
+      }
+      if (selectedRole && u.role !== selectedRole) {
+        return false;
+      }
+      if (schoolName.trim() && u.schoolId) {
+        const sch = db.schools.find((s) => s.id === u.schoolId);
+        if (sch && !sch.name.toLowerCase().includes(schoolName.trim().toLowerCase())) {
+          return false;
+        }
+      }
+      return true;
+    });
+
+    if (!matched) {
+      setAuthError(`No active account matches ${googleUser.email} for this portal.`);
+      await signOutGoogle({ silent: true });
+      return;
+    }
+
+    clearSessionExpiredNotice();
+    loginByUserId(matched.id, { remember: rememberDevice });
   };
 
   if (screen === 'school_login') {
@@ -281,6 +368,23 @@ export function LandingAuthView() {
               {activeHeading}
             </h1>
 
+            {sessionExpiredNotice && (
+              <div
+                role="status"
+                className="rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-3 py-2.5 text-xs font-medium text-amber-800 dark:text-amber-200 flex items-center justify-between gap-2"
+              >
+                <span>{sessionExpiredNotice}</span>
+                <button
+                  type="button"
+                  onClick={clearSessionExpiredNotice}
+                  className="text-amber-700 dark:text-amber-300 hover:opacity-75 shrink-0"
+                  aria-label="Dismiss session notice"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
             <form onSubmit={handleSchoolSignIn} className="space-y-4">
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
                 Role
@@ -294,6 +398,7 @@ export function LandingAuthView() {
                   className="mt-1.5 w-full min-h-[42px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
                 >
                   <option value="">-- Choose Role --</option>
+                  <option value="headteacher">Headteacher</option>
                   <option value="school_it">School IT Officer</option>
                   <option value="teacher">Teacher</option>
                   <option value="student">Student</option>
@@ -351,7 +456,16 @@ export function LandingAuthView() {
                 </div>
               </label>
 
-              <div className="flex items-center justify-end text-xs">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <label className="inline-flex items-center gap-2 text-slate-600 dark:text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={rememberDevice}
+                    onChange={(e) => setRememberDevice(e.target.checked)}
+                    className="rounded border-slate-300 accent-blue-600"
+                  />
+                  Remember device
+                </label>
                 <button
                   type="button"
                   onClick={goForgotPassword}
@@ -370,6 +484,25 @@ export function LandingAuthView() {
                 className="w-full min-h-[44px] rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition-colors"
               >
                 Sign In
+              </button>
+
+              <div className="relative py-1">
+                <div className="absolute inset-0 flex items-center">
+                  <div className="w-full border-t border-slate-200 dark:border-slate-700" />
+                </div>
+                <div className="relative flex justify-center text-[11px] uppercase tracking-wider">
+                  <span className="bg-white dark:bg-slate-900 px-2 text-slate-400">or</span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={cloudBusy}
+                onClick={() => void handleGooglePortalSignIn('school')}
+                className="w-full min-h-[42px] px-4 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-sm font-semibold inline-flex items-center justify-center gap-2.5 transition-colors disabled:opacity-60"
+              >
+                <GoogleIcon />
+                <span>Continue with Google</span>
               </button>
             </form>
           </div>
@@ -485,6 +618,23 @@ export function LandingAuthView() {
               {activeAdminMeta.label}
             </h1>
 
+            {sessionExpiredNotice && (
+              <div
+                role="status"
+                className="rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-3 py-2.5 text-xs font-medium text-amber-800 dark:text-amber-200 flex items-center justify-between gap-2"
+              >
+                <span>{sessionExpiredNotice}</span>
+                <button
+                  type="button"
+                  onClick={clearSessionExpiredNotice}
+                  className="text-amber-700 dark:text-amber-300 hover:opacity-75 shrink-0"
+                  aria-label="Dismiss session notice"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
             <form onSubmit={handleAdminSignIn} className="space-y-4">
               <label className="block text-xs font-semibold text-blue-900 dark:text-blue-300">
                 Role
@@ -566,6 +716,25 @@ export function LandingAuthView() {
               >
                 Sign In
                 <ArrowRight className="w-4 h-4" />
+              </button>
+
+              <div className="relative py-1">
+                <div className="absolute inset-0 flex items-center">
+                  <div className="w-full border-t border-slate-200 dark:border-slate-700" />
+                </div>
+                <div className="relative flex justify-center text-[11px] uppercase tracking-wider">
+                  <span className="bg-white dark:bg-slate-900 px-2 text-slate-400">or</span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={cloudBusy}
+                onClick={() => void handleGooglePortalSignIn('admin')}
+                className="w-full min-h-[42px] px-4 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-sm font-semibold inline-flex items-center justify-center gap-2.5 transition-colors disabled:opacity-60"
+              >
+                <GoogleIcon />
+                <span>Continue with Google</span>
               </button>
             </form>
           </div>

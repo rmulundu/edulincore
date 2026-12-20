@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import { Check, Copy, Eye, EyeOff, KeyRound, RefreshCw, X } from 'lucide-react';
-import type { UserAccount, UserRole } from '../types';
+import type { EducationTrack, UserAccount, UserRole } from '../types';
 import { useAppDatabase } from '../hooks/useAppDatabase';
-import { ROLE_DEFINITIONS } from '../services/rbacService';
+import { isSchoolScopedRole, ROLE_DEFINITIONS } from '../services/rbacService';
 import {
   generateSalt,
   generateStrongPassword,
@@ -15,15 +15,30 @@ import { PasswordStrengthMeter } from './PasswordStrengthMeter';
 interface AccountEditModalProps {
   user: UserAccount;
   onClose: () => void;
+  allowedRoles?: UserRole[];
+  lockedSchoolId?: number;
 }
 
-export function AccountEditModal({ user, onClose }: AccountEditModalProps) {
-  const { upsertUser, notify } = useAppDatabase();
+export function AccountEditModal({
+  user,
+  onClose,
+  allowedRoles,
+  lockedSchoolId,
+}: AccountEditModalProps) {
+  const { db, upsertUser, notify } = useAppDatabase();
+
+  const roleChoices = allowedRoles ?? (Object.keys(ROLE_DEFINITIONS) as UserRole[]);
 
   const [fullName, setFullName] = useState(user.fullName);
   const [email, setEmail] = useState(user.email);
   const [phoneNumber, setPhoneNumber] = useState(user.phoneNumber ?? '');
   const [role, setRole] = useState<UserRole>(user.role);
+  const [schoolId, setSchoolId] = useState<string>(
+    String(lockedSchoolId ?? user.schoolId ?? '')
+  );
+  const [province, setProvince] = useState(user.province ?? '');
+  const [district, setDistrict] = useState(user.district ?? '');
+  const [levelFocus, setLevelFocus] = useState<EducationTrack | ''>(user.levelFocus ?? '');
   const [active, setActive] = useState(user.active);
   const [mustChangePassword, setMustChangePassword] = useState(user.mustChangePassword ?? false);
   const [newPassword, setNewPassword] = useState('');
@@ -32,6 +47,10 @@ export function AccountEditModal({ user, onClose }: AccountEditModalProps) {
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const needsSchool = isSchoolScopedRole(role);
+  const needsProvince = role === 'provincial_officer' || role === 'debs_officer';
+  const needsDistrict = role === 'debs_officer';
 
   const handleGenerate = () => {
     const generated = generateStrongPassword(12);
@@ -64,6 +83,24 @@ export function AccountEditModal({ user, onClose }: AccountEditModalProps) {
       setError('Enter a valid email address.');
       return;
     }
+    if (db.users.some((u) => u.id !== user.id && u.email.toLowerCase() === cleanEmail)) {
+      setError(`Email "${cleanEmail}" is already assigned to another account.`);
+      return;
+    }
+
+    const resolvedSchoolId = lockedSchoolId ?? (schoolId ? Number(schoolId) : undefined);
+    if (needsSchool && !resolvedSchoolId) {
+      setError('Select a registered school for this role.');
+      return;
+    }
+    if (needsProvince && !province.trim()) {
+      setError('Enter the assigned province.');
+      return;
+    }
+    if (needsDistrict && !district.trim()) {
+      setError('Enter the assigned district.');
+      return;
+    }
 
     if (newPassword || confirmPassword) {
       const strength = getPasswordStrength(newPassword);
@@ -77,6 +114,10 @@ export function AccountEditModal({ user, onClose }: AccountEditModalProps) {
       }
     }
 
+    const matchedSchool = resolvedSchoolId
+      ? db.schools.find((s) => s.id === resolvedSchoolId)
+      : undefined;
+
     setSaving(true);
     try {
       const updated: UserAccount = {
@@ -85,6 +126,18 @@ export function AccountEditModal({ user, onClose }: AccountEditModalProps) {
         email: cleanEmail,
         phoneNumber: phoneNumber.trim() || undefined,
         role,
+        schoolId: needsSchool ? resolvedSchoolId : undefined,
+        province: needsSchool
+          ? matchedSchool?.province ?? (province.trim() || undefined)
+          : needsProvince
+          ? province.trim()
+          : undefined,
+        district: needsSchool
+          ? matchedSchool?.district ?? (district.trim() || undefined)
+          : needsDistrict
+          ? district.trim()
+          : undefined,
+        levelFocus: needsSchool && levelFocus ? levelFocus : undefined,
         active,
         mustChangePassword,
       };
@@ -93,8 +146,9 @@ export function AccountEditModal({ user, onClose }: AccountEditModalProps) {
         updated.passwordSalt = salt;
         updated.passwordHash = await hashPassword(newPassword, salt);
       }
-      upsertUser(updated);
-      onClose();
+      if (upsertUser(updated)) {
+        onClose();
+      }
     } catch {
       setError('Could not save account updates.');
     } finally {
@@ -127,7 +181,7 @@ export function AccountEditModal({ user, onClose }: AccountEditModalProps) {
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
+        <form onSubmit={handleSubmit} className="p-5 space-y-4 max-h-[82vh] overflow-y-auto">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 sm:col-span-2">
               Full Name
@@ -168,13 +222,83 @@ export function AccountEditModal({ user, onClose }: AccountEditModalProps) {
                 onChange={(e) => setRole(e.target.value as UserRole)}
                 className="mt-1 w-full min-h-[40px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
               >
-                {Object.values(ROLE_DEFINITIONS).map((r) => (
-                  <option key={r.role} value={r.role}>
-                    {r.label}
+                {roleChoices.map((r) => (
+                  <option key={r} value={r}>
+                    {ROLE_DEFINITIONS[r].label}
                   </option>
                 ))}
               </select>
             </label>
+
+            {needsSchool && !lockedSchoolId && (
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 sm:col-span-2">
+                Assigned School
+                <select
+                  value={schoolId}
+                  onChange={(e) => {
+                    setSchoolId(e.target.value);
+                    const s = db.schools.find((sch) => sch.id === Number(e.target.value));
+                    if (s) {
+                      setProvince(s.province);
+                      setDistrict(s.district);
+                    }
+                  }}
+                  className="mt-1 w-full min-h-[40px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                >
+                  <option value="">-- Select School --</option>
+                  {db.schools.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} ({s.code})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            {needsSchool && (
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 sm:col-span-2">
+                Track Focus (optional)
+                <select
+                  value={levelFocus}
+                  onChange={(e) => setLevelFocus(e.target.value as EducationTrack | '')}
+                  className="mt-1 w-full min-h-[40px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                >
+                  <option value="">All Tracks</option>
+                  <option value="primary">Primary (CBC G1–6 · OBC G1–7)</option>
+                  <option value="secondary">Secondary (CBC Forms 1–6 · OBC G10–12)</option>
+                </select>
+              </label>
+            )}
+
+            {needsProvince && (
+              <label
+                className={`block text-xs font-semibold text-slate-700 dark:text-slate-300 ${
+                  needsDistrict ? '' : 'sm:col-span-2'
+                }`}
+              >
+                Province
+                <input
+                  type="text"
+                  required
+                  value={province}
+                  onChange={(e) => setProvince(e.target.value)}
+                  className="mt-1 w-full min-h-[40px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </label>
+            )}
+
+            {needsDistrict && (
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                District
+                <input
+                  type="text"
+                  required
+                  value={district}
+                  onChange={(e) => setDistrict(e.target.value)}
+                  className="mt-1 w-full min-h-[40px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </label>
+            )}
           </div>
 
           <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">

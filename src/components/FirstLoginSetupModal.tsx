@@ -19,7 +19,7 @@ export function FirstLoginSetupModal({
   mode = 'first_login',
   onClose,
 }: FirstLoginSetupModalProps) {
-  const { currentUser, upsertUser, logout } = useAppDatabase();
+  const { db, currentUser, upsertUser, logout } = useAppDatabase();
 
   const [fullName, setFullName] = useState(currentUser?.fullName ?? '');
   const [email, setEmail] = useState(currentUser?.email ?? '');
@@ -46,6 +46,12 @@ export function FirstLoginSetupModal({
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail || !cleanEmail.includes('@')) {
       setError('Enter a valid email address.');
+      return;
+    }
+    if (
+      db.users.some((u) => u.id !== currentUser.id && u.email.toLowerCase() === cleanEmail)
+    ) {
+      setError('That email address is already used by another account.');
       return;
     }
 
@@ -80,8 +86,10 @@ export function FirstLoginSetupModal({
         updatedAdmin.passwordSalt = salt;
         updatedAdmin.passwordHash = await hashPassword(newPassword, salt);
       }
-      upsertUser(updatedAdmin);
-      onClose?.();
+      const saved = upsertUser(updatedAdmin);
+      if (saved) {
+        onClose?.();
+      }
     } catch {
       setError('Could not save your profile and password.');
     } finally {
@@ -101,7 +109,11 @@ export function FirstLoginSetupModal({
           <div className="flex items-center gap-2">
             <ShieldCheck className="w-4 h-4 text-blue-200 shrink-0" />
             <h2 id="admin-setup-title" className="text-base font-bold text-white">
-              {isMandatory ? 'Set New Admin Password' : 'Admin Profile & Password'}
+              {isMandatory
+                ? currentUser.role === 'system_admin'
+                  ? 'Set New Admin Password'
+                  : 'Set Your New Password'
+                : 'Profile & Password'}
             </h2>
           </div>
           {!isMandatory && onClose && (
@@ -208,7 +220,7 @@ export function FirstLoginSetupModal({
             {isMandatory ? (
               <button
                 type="button"
-                onClick={logout}
+                onClick={() => logout('manual')}
                 className="text-xs font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
               >
                 Sign Out

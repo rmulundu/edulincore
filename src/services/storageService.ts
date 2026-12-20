@@ -7,7 +7,6 @@ import {
 } from '../utils/passwordUtils';
 
 const DB_STORAGE_KEY = 'edulincore_enterprise_db_v1';
-const SESSION_STORAGE_KEY = 'edulincore_active_user_id_v1';
 
 const LEGACY_DEMO_USER_IDS = new Set([
   'usr_prov_1',
@@ -150,22 +149,161 @@ export function resetDatabaseToSeed(): AppDatabaseState {
   return seeded;
 }
 
-export function loadSavedUserId(): string | null {
+export const SESSION_STORAGE_KEY = 'edulincore_session_v2';
+const LEGACY_USER_ID_KEY = 'edulincore_active_user_id_v1';
+
+// Default browser inactivity timeout: 15 minutes
+export const INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000;
+// Show countdown warning 60 seconds before signing out
+export const WARNING_BEFORE_TIMEOUT_MS = 60 * 1000;
+
+export interface BrowserSession {
+  userId: string;
+  loginAt: number;
+  lastActivityAt: number;
+  remember: boolean;
+}
+
+function parseSession(raw: string | null): BrowserSession | null {
+  if (!raw) return null;
   try {
-    return localStorage.getItem(SESSION_STORAGE_KEY);
+    const parsed = JSON.parse(raw) as Partial<BrowserSession>;
+    if (
+      parsed &&
+      typeof parsed.userId === 'string' &&
+      parsed.userId.length > 0 &&
+      typeof parsed.loginAt === 'number' &&
+      typeof parsed.lastActivityAt === 'number'
+    ) {
+      return {
+        userId: parsed.userId,
+        loginAt: parsed.loginAt,
+        lastActivityAt: parsed.lastActivityAt,
+        remember: Boolean(parsed.remember),
+      };
+    }
   } catch {
     return null;
   }
+  return null;
 }
 
-export function saveActiveUserId(userId: string | null): void {
+export function clearSavedSession(): void {
   try {
-    if (userId) {
-      localStorage.setItem(SESSION_STORAGE_KEY, userId);
-    } else {
-      localStorage.removeItem(SESSION_STORAGE_KEY);
-    }
+    sessionStorage.removeItem(SESSION_STORAGE_KEY);
+  } catch {
+    // Ignore
+  }
+  try {
+    localStorage.removeItem(SESSION_STORAGE_KEY);
+    localStorage.removeItem(LEGACY_USER_ID_KEY);
   } catch {
     // Ignore
   }
 }
+
+export function isSessionExpired(
+  session: BrowserSession,
+  now = Date.now(),
+  timeoutMs = INACTIVITY_TIMEOUT_MS
+): boolean {
+  return now - session.lastActivityAt >= timeoutMs;
+}
+
+export function loadSavedSession(): {
+  session: BrowserSession | null;
+  expired: boolean;
+} {
+  try {
+    // Clear legacy permanent session key so users migrate to timed browser sessions
+    if (localStorage.getItem(LEGACY_USER_ID_KEY)) {
+      localStorage.removeItem(LEGACY_USER_ID_KEY);
+    }
+  } catch {
+    // Ignore
+  }
+
+  let session: BrowserSession | null = null;
+  try {
+    session = parseSession(sessionStorage.getItem(SESSION_STORAGE_KEY));
+  } catch {
+    session = null;
+  }
+  if (!session) {
+    try {
+      session = parseSession(localStorage.getItem(SESSION_STORAGE_KEY));
+    } catch {
+      session = null;
+    }
+  }
+
+  if (!session) {
+    return { session: null, expired: false };
+  }
+
+  if (isSessionExpired(session)) {
+    clearSavedSession();
+    return { session: null, expired: true };
+  }
+
+  return { session, expired: false };
+}
+
+export function loadSavedUserId(): string | null {
+  return loadSavedSession().session?.userId ?? null;
+}
+
+export function saveActiveSession(
+  userId: string,
+  options?: { remember?: boolean; now?: number }
+): BrowserSession {
+  const now = options?.now ?? Date.now();
+  const remember = Boolean(options?.remember);
+  const session: BrowserSession = {
+    userId,
+    loginAt: now,
+    lastActivityAt: now,
+    remember,
+  };
+  clearSavedSession();
+  try {
+    const serialized = JSON.stringify(session);
+    if (remember) {
+      localStorage.setItem(SESSION_STORAGE_KEY, serialized);
+    } else {
+      sessionStorage.setItem(SESSION_STORAGE_KEY, serialized);
+    }
+  } catch {
+    // Ignore storage failures
+  }
+  return session;
+}
+
+export function touchActiveSession(now = Date.now()): BrowserSession | null {
+  const { session } = loadSavedSession();
+  if (!session) return null;
+  const updated: BrowserSession = {
+    ...session,
+    lastActivityAt: now,
+  };
+  try {
+    const serialized = JSON.stringify(updated);
+    if (updated.remember) {
+      localStorage.setItem(SESSION_STORAGE_KEY, serialized);
+    } else {
+      sessionStorage.setItem(SESSION_STORAGE_KEY, serialized);
+    }
+  } catch {
+    // Ignore
+  }
+  return updated;
+}
+
+export function saveActiveUserId(userId: string | null): void {
+  if (userId) {
+    saveActiveSession(userId, { remember: false });
+  } else {
+    clearSavedSession();
+  }
+}
+

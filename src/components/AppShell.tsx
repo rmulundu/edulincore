@@ -24,6 +24,7 @@ import { ROLE_DEFINITIONS } from '../services/rbacService';
 import { PWAInstallButton } from './PWAInstallButton';
 import { OfflineIndicator } from './OfflineIndicator';
 import { CloudSyncCard } from './CloudSyncCard';
+import { MyProfileModal } from './MyProfileModal';
 import { copyTextToClipboard, getPortalMetaByRole, getPortalUrl } from '../utils/portalRoutes';
 
 export interface NavItem {
@@ -51,12 +52,13 @@ export function AppShell({
   portalSubtitle,
   children,
 }: AppShellProps) {
-  const { currentUser, db, loginByUserId, logout, toasts, dismissToast, notify } = useAppDatabase();
+  const { currentUser, db, logout, toasts, dismissToast, notify } = useAppDatabase();
   const { theme, toggleTheme } = useTheme();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [copiedPortalLink, setCopiedPortalLink] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
 
   if (!currentUser) return null;
 
@@ -123,20 +125,38 @@ export function AppShell({
             </button>
           </div>
 
-          {/* Profile Block matching Screenshots 6 & 7 */}
-          {!sidebarCollapsed && (
-            <div className="px-4 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center gap-3">
+          {/* Profile Block (Self-Service Trigger) */}
+          {!sidebarCollapsed ? (
+            <button
+              type="button"
+              onClick={() => setProfileOpen(true)}
+              className="w-full px-4 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center gap-3 text-left hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors"
+              aria-label="Open My Profile"
+              title="Update your profile & password"
+            >
               <div className="w-9 h-9 rounded-full bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300 flex items-center justify-center shrink-0">
                 <User className="w-4 h-4" />
               </div>
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <p className="text-xs font-extrabold uppercase tracking-tight text-slate-900 dark:text-white truncate">
                   {currentUser.fullName}
                 </p>
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 truncate">
-                  {roleDef.shortLabel}
+                  {roleDef.shortLabel} · Edit Profile
                 </p>
               </div>
+            </button>
+          ) : (
+            <div className="py-2.5 border-b border-slate-100 dark:border-slate-800 flex justify-center">
+              <button
+                type="button"
+                onClick={() => setProfileOpen(true)}
+                className="w-9 h-9 rounded-full bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300 flex items-center justify-center hover:ring-2 hover:ring-blue-500/40"
+                aria-label="Open My Profile"
+                title="My Profile & Password"
+              >
+                <User className="w-4 h-4" />
+              </button>
             </div>
           )}
 
@@ -211,28 +231,9 @@ export function AppShell({
           {!sidebarCollapsed && (
             <div className="p-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
               <CloudSyncCard compact />
-              {db.users.length > 1 && (
-                <div className="rounded-xl bg-slate-50 dark:bg-slate-800/70 p-2.5">
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    Switch Role Portal
-                  </p>
-                  <select
-                    aria-label="Switch active role portal"
-                    value={currentUser.id}
-                    onChange={(e) => loginByUserId(e.target.value)}
-                    className="mt-1.5 w-full min-h-[34px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-800 dark:text-slate-200"
-                  >
-                    {db.users.map((u) => (
-                      <option key={u.id} value={u.id}>
-                        {ROLE_DEFINITIONS[u.role].shortLabel} — {u.fullName}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
               <button
                 type="button"
-                onClick={logout}
+                onClick={() => logout('manual')}
                 className="w-full min-h-[40px] px-3 rounded-xl flex items-center gap-2.5 text-xs font-bold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors"
               >
                 <Power className="w-4 h-4" />
@@ -342,20 +343,27 @@ export function AppShell({
               </button>
             </div>
 
-            <div className="px-4 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setMobileNavOpen(false);
+                setProfileOpen(true);
+              }}
+              className="w-full px-4 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center gap-3 text-left shrink-0 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors"
+              aria-label="Open My Profile"
+            >
               <div className="w-9 h-9 rounded-full bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300 flex items-center justify-center shrink-0">
                 <User className="w-4 h-4" />
               </div>
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <p className="text-xs font-extrabold uppercase tracking-tight text-slate-900 dark:text-white truncate">
                   {currentUser.fullName}
                 </p>
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 truncate">
-                  {roleDef.shortLabel}
-                  {userSchool ? ` · ${userSchool.name}` : ''}
+                  {roleDef.shortLabel} · Edit Profile
                 </p>
               </div>
-            </div>
+            </button>
 
             <nav className="flex-1 p-3 space-y-1.5 overflow-y-auto" aria-label="Mobile Drawer Navigation">
               {ungrouped.map((item) => {
@@ -444,33 +452,11 @@ export function AppShell({
                   #/{portalMeta.slug}
                 </span>
               </button>
-              {db.users.length > 1 && (
-                <div className="rounded-xl bg-slate-50 dark:bg-slate-800/70 p-2.5">
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    Switch Role Portal
-                  </p>
-                  <select
-                    aria-label="Switch portal role on mobile"
-                    value={currentUser.id}
-                    onChange={(e) => {
-                      loginByUserId(e.target.value);
-                      setMobileNavOpen(false);
-                    }}
-                    className="mt-1.5 w-full min-h-[36px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-800 dark:text-slate-200"
-                  >
-                    {db.users.map((u) => (
-                      <option key={u.id} value={u.id}>
-                        {ROLE_DEFINITIONS[u.role].shortLabel} — {u.fullName}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
               <button
                 type="button"
                 onClick={() => {
                   setMobileNavOpen(false);
-                  logout();
+                  logout('manual');
                 }}
                 className="w-full min-h-[42px] px-3 rounded-xl flex items-center gap-2.5 text-xs font-bold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors"
               >
@@ -508,6 +494,7 @@ export function AppShell({
           ))}
         </div>
       )}
+      {profileOpen && <MyProfileModal onClose={() => setProfileOpen(false)} />}
     </div>
   );
 }

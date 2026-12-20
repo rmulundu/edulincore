@@ -10,6 +10,7 @@ import {
   Link2,
   Server,
   ShieldCheck,
+  UserCheck,
   Users,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -25,6 +26,7 @@ const PORTAL_ICONS: Record<UserRole, LucideIcon> = {
   teacher: BookOpen,
   student: GraduationCap,
   parent: Users,
+  headteacher: UserCheck,
   school_it: Server,
   debs_officer: Building2,
   provincial_officer: Landmark,
@@ -132,7 +134,7 @@ export function PortalLinksPanel({ onOpenPortal, onCopied }: PortalLinksPanelPro
             <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               School Portals
             </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {schoolPortals.map(renderCard)}
             </div>
           </div>
