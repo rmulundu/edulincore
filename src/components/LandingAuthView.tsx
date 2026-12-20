@@ -22,6 +22,7 @@ import { useAppDatabase } from '../hooks/useAppDatabase';
 import { useTheme } from '../hooks/useTheme';
 import { PWAInstallButton } from './PWAInstallButton';
 import { PortalLinksPanel } from './PortalLinksPanel';
+import { ForgotPasswordView } from './ForgotPasswordView';
 import {
   getPortalHashForRole,
   getPortalMetaByRole,
@@ -88,8 +89,6 @@ export function LandingAuthView() {
   const [showPassword, setShowPassword] = useState(false);
   const [rememberDevice, setRememberDevice] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
-  const [resetEmail, setResetEmail] = useState('');
-  const [resetSent, setResetSent] = useState(false);
   const [aboutExpanded, setAboutExpanded] = useState(false);
   const [contactExpanded, setContactExpanded] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -760,104 +759,16 @@ export function LandingAuthView() {
 
   if (screen === 'forgot_password') {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col">
-        <header className="bg-white/95 dark:bg-slate-900/95 border-b border-slate-200 dark:border-slate-800">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
-            <button
-              type="button"
-              onClick={goLanding}
-              className="flex items-center gap-2 shrink-0 text-left"
-            >
-              <img
-                src={`${import.meta.env.BASE_URL}assets/aistudio/edulincore_logs_094f07b9.png`}
-                alt="Edulincore"
-                className="w-7 h-7 object-contain"
-              />
-              <span className="text-base font-extrabold tracking-tight text-blue-900 dark:text-blue-300">
-                Edulincore
-              </span>
-            </button>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={toggleTheme}
-                className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
-                aria-label="Toggle light or dark mode"
-              >
-                {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-              </button>
-              <button
-                type="button"
-                onClick={goLanding}
-                className="min-h-[36px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Home</span>
-              </button>
-            </div>
-          </div>
-        </header>
-
-        <main className="flex-1 flex items-center justify-center px-4 py-10">
-          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm p-6 sm:p-7 space-y-5">
-            <h1 className="text-xl font-bold text-center text-slate-900 dark:text-white">
-              Reset Password
-            </h1>
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                setResetSent(true);
-                notify('Password reset request logged for verification.', 'success');
-              }}
-              className="space-y-4"
-            >
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Email or Phone
-                <input
-                  type="text"
-                  required
-                  value={resetEmail}
-                  onChange={(e) => setResetEmail(e.target.value)}
-                  autoComplete="email"
-                  className="mt-1.5 w-full min-h-[42px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                />
-              </label>
-
-              {resetSent && (
-                <p className="text-xs text-emerald-700 dark:text-emerald-400 font-medium bg-emerald-50 dark:bg-emerald-950/40 p-3 rounded-lg">
-                  Reset request recorded. Contact your School IT Officer or Edulincore Support (0977323918) for immediate activation.
-                </p>
-              )}
-
-              <button
-                type="submit"
-                className="w-full min-h-[44px] rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition-colors"
-              >
-                Send Reset Request
-              </button>
-            </form>
-
-            <div className="text-center">
-              <button
-                type="button"
-                onClick={() => {
-                  setResetSent(false);
-                  openSchoolLogin('');
-                }}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-400 underline underline-offset-2 hover:text-slate-900 dark:hover:text-white"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                Back to School Login
-              </button>
-            </div>
-          </div>
-        </main>
-
-        <footer className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 py-4 px-4 text-center text-xs text-slate-500 dark:text-slate-400">
-          Edulincore © {new Date().getFullYear()}. All Rights Reserved. | Contact: 0977323918
-        </footer>
-      </div>
+      <ForgotPasswordView
+        onGoLanding={goLanding}
+        onGoLogin={(role) => {
+          if (role === 'system_admin' || role === 'provincial_officer' || role === 'debs_officer') {
+            openAdminLogin(role);
+          } else {
+            openSchoolLogin(role ?? '');
+          }
+        }}
+      />
     );
   }
 

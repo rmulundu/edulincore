@@ -3,6 +3,7 @@ import {
   browserLocalPersistence,
   browserSessionPersistence,
   onAuthStateChanged,
+  sendPasswordResetEmail,
   setPersistence,
   signInWithPopup,
   signOut,
@@ -58,6 +59,7 @@ import {
   syncStudentsBatch,
 } from '../firebase/firestoreService';
 import { canManageUser, getAssignableRolesForActor } from '../services/rbacService';
+import { consumeVerifiedOtpChallenge } from '../services/otpService';
 import { getPortalHashForRole, setPortalHash } from '../utils/portalRoutes';
 
 export interface ToastNotice {
@@ -100,6 +102,21 @@ interface AppContextValue {
     passwordHash?: string;
     passwordSalt?: string;
   }) => boolean;
+  sendFirebaseResetEmail: (email: string) => Promise<{ ok: boolean; error?: string }>;
+  recordAuditEvent: (
+    action: string,
+    target: string,
+    details: string,
+    severity?: AuditLogEntry['severity'],
+    actorOverride?: { name: string; role: UserRole }
+  ) => void;
+  completeOtpPasswordReset: (params: {
+    userId: string;
+    passwordSalt: string;
+    passwordHash: string;
+    challengeId: string;
+    gatewayDelivered: boolean;
+  }) => UserAccount | null;
   deleteUser: (userId: string) => void;
   bulkUpdateUsers: (users: UserAccount[], auditAction?: string, auditDetails?: string) => Promise<void>;
   upsertClassMapping: (mapping: ClassMapping) => void;
@@ -779,6 +796,118 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [commitDb, currentUser, notify, runCloudTask]
   );
 
+  const sendFirebaseResetEmail = useCallback(
+    async (email: string): Promise<{ ok: boolean; error?: string }> => {
+      const cleanEmail = email.trim().toLowerCase();
+      if (!cleanEmail || !cleanEmail.includes('@')) {
+        return { ok: false, error: 'Enter a valid email address.' };
+      }
+      try {
+        await sendPasswordResetEmail(auth, cleanEmail);
+        notify(`Password reset link sent to ${cleanEmail}.`, 'success');
+        return { ok: true };
+      } catch (err) {
+        const code = (err as { code?: string })?.code ?? '';
+        if (code === 'auth/user-not-found') {
+          // Anti-enumeration: report neutral confirmation
+          notify(`If ${cleanEmail} is linked with Firebase Auth, a reset link has been sent.`, 'info');
+          return { ok: true };
+        }
+        if (code === 'auth/invalid-email') {
+          return { ok: false, error: 'Enter a valid email address.' };
+        }
+        if (code === 'auth/too-many-requests') {
+          return { ok: false, error: 'Too many requests. Please wait a few minutes and try again.' };
+        }
+        return { ok: false, error: 'Could not send reset email right now. Use the 6-digit OTP option.' };
+      }
+    },
+    [notify]
+  );
+
+  const recordAuditEvent = useCallback(
+    (
+      action: string,
+      target: string,
+      details: string,
+      severity: AuditLogEntry['severity'] = 'info',
+      actorOverride?: { name: string; role: UserRole }
+    ) => {
+      const entry = makeAuditEntry(
+        actorOverride?.name ?? currentUser?.fullName ?? 'Account Recovery',
+        actorOverride?.role ?? currentUser?.role ?? 'student',
+        action,
+        target,
+        details,
+        severity
+      );
+      commitDb((prev) => ({
+        ...prev,
+        auditLogs: [entry, ...prev.auditLogs].slice(0, 120),
+      }));
+      runCloudTask(async (uid) => {
+        await syncAuditLog(uid, entry);
+      });
+    },
+    [commitDb, currentUser, runCloudTask]
+  );
+
+  const completeOtpPasswordReset = useCallback(
+    ({
+      userId,
+      passwordSalt,
+      passwordHash,
+      challengeId,
+      gatewayDelivered,
+    }: {
+      userId: string;
+      passwordSalt: string;
+      passwordHash: string;
+      challengeId: string;
+      gatewayDelivered: boolean;
+    }): UserAccount | null => {
+      const target = dbRef.current.users.find((u) => u.id === userId && u.active);
+      if (!target) return null;
+
+      if (!gatewayDelivered) {
+        const consumed = consumeVerifiedOtpChallenge(userId, challengeId);
+        if (!consumed) {
+          notify('OTP verification expired. Please request a new code.', 'error');
+          return null;
+        }
+      }
+
+      const updated: UserAccount = {
+        ...target,
+        passwordSalt,
+        passwordHash,
+        mustChangePassword: false,
+      };
+      const entry = makeAuditEntry(
+        target.fullName,
+        target.role,
+        'PASSWORD_RESET_COMPLETED',
+        target.email,
+        'Completed password reset via verified 6-digit OTP.',
+        'warning'
+      );
+      commitDb((prev) => ({
+        ...prev,
+        users: prev.users.map((u) => (u.id === target.id ? updated : u)),
+        auditLogs: [entry, ...prev.auditLogs].slice(0, 120),
+      }));
+      runCloudTask(async (uid) => {
+        await syncDirectoryUser(uid, updated);
+        await syncAuditLog(uid, entry);
+      });
+      clearSavedSession();
+      setActiveUserId(null);
+      notify('Password updated. Sign in with your new password.', 'success');
+      return updated;
+    },
+    [commitDb, notify, runCloudTask]
+  );
+
   const deleteUser = useCallback(
     (userId: string) => {
       const target = dbRef.current.users.find((u) => u.id === userId);
@@ -1298,6 +1427,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     upsertSchool,
     upsertUser,
     updateOwnProfile,
+    sendFirebaseResetEmail,
+    recordAuditEvent,
+    completeOtpPasswordReset,
     deleteUser,
     bulkUpdateUsers,
     upsertClassMapping,
