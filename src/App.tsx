@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense } from 'react';
 import { AppProvider, useAppDatabase } from './hooks/useAppDatabase';
 import { LandingAuthView } from './components/LandingAuthView';
 import { PortalSkeleton } from './components/Skeleton';
@@ -16,15 +16,13 @@ const ParentsPortal = lazy(() => import('./portals/ParentsPortal'));
 
 function PortalRouter() {
   const { currentUser } = useAppDatabase();
-  const [holdSetupModal, setHoldSetupModal] = useState(false);
 
   if (!currentUser) {
     return <LandingAuthView />;
   }
 
   const requiresFirstLoginSetup =
-    (currentUser.role === 'system_admin' && currentUser.mustChangePassword === true) ||
-    holdSetupModal;
+    currentUser.role === 'system_admin' && currentUser.mustChangePassword === true;
 
   return (
     <Suspense
@@ -41,13 +39,7 @@ function PortalRouter() {
       {canAccessPortal(currentUser, 'teacher') && <TeacherPortal />}
       {canAccessPortal(currentUser, 'student') && <StudentPortal />}
       {canAccessPortal(currentUser, 'parent') && <ParentsPortal />}
-      {requiresFirstLoginSetup && (
-        <FirstLoginSetupModal
-          mode="first_login"
-          onBeforeSaveLocal={() => setHoldSetupModal(true)}
-          onClose={() => setHoldSetupModal(false)}
-        />
-      )}
+      {requiresFirstLoginSetup && <FirstLoginSetupModal mode="first_login" />}
     </Suspense>
   );
 }

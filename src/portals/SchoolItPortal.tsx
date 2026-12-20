@@ -486,7 +486,6 @@ export default function SchoolItPortal() {
                   required
                   value={stuFullName}
                   onChange={(e) => setStuFullName(e.target.value)}
-                  placeholder="E.G. MWAPE JOHN."
                   className="mt-1.5 w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
                 />
               </label>
@@ -496,7 +495,6 @@ export default function SchoolItPortal() {
                   type="text"
                   value={stuNumber}
                   onChange={(e) => setStuNumber(e.target.value)}
-                  placeholder="Auto-generated if blank"
                   className="mt-1.5 w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-mono-num"
                 />
               </label>
@@ -608,7 +606,6 @@ export default function SchoolItPortal() {
                 required
                 value={newStaffName}
                 onChange={(e) => setNewStaffName(e.target.value)}
-                placeholder="e.g. Mr. Mwansa Mumba"
                 className="mt-1 w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
               />
             </label>
@@ -619,7 +616,6 @@ export default function SchoolItPortal() {
                 required
                 value={newStaffEmail}
                 onChange={(e) => setNewStaffEmail(e.target.value)}
-                placeholder="Enter email address"
                 className="mt-1 w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
               />
             </label>
