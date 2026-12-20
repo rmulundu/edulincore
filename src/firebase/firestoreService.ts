@@ -726,6 +726,16 @@ export async function syncDirectoryUsersBatch(ownerUid: string, users: UserAccou
   await commitInChunks(ops);
 }
 
+export async function removeDirectoryUser(ownerUid: string, userId: string): Promise<void> {
+  const id = ensureValidDocId(userId);
+  const path = `workspaces/${ownerUid}/directory/${id}`;
+  try {
+    await deleteDoc(doc(db, 'workspaces', ownerUid, 'directory', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 export async function syncClassMapping(ownerUid: string, mapping: ClassMapping): Promise<void> {
   const id = ensureValidDocId(mapping.id);
   const path = `workspaces/${ownerUid}/classMappings/${id}`;

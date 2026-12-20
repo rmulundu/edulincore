@@ -29,6 +29,7 @@ import {
   ensureWorkspace,
   pushWorkspaceState,
   removeClassMapping,
+  removeDirectoryUser,
   removeMarksBatch,
   removeStudentWithMarks,
   subscribeWorkspace,
@@ -74,6 +75,7 @@ interface AppContextValue {
   updateCalendar: (patch: Partial<AcademicCalendar>) => void;
   upsertSchool: (school: School) => void;
   upsertUser: (user: UserAccount) => void;
+  deleteUser: (userId: string) => void;
   bulkUpdateUsers: (users: UserAccount[], auditAction?: string, auditDetails?: string) => Promise<void>;
   upsertClassMapping: (mapping: ClassMapping) => void;
   deleteClassMapping: (mappingId: string) => void;
@@ -501,6 +503,43 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         await syncAuditLog(uid, entry);
       });
       notify(`Account saved for ${user.fullName}.`, 'success');
+    },
+    [commitDb, currentUser, notify, runCloudTask]
+  );
+
+  const deleteUser = useCallback(
+    (userId: string) => {
+      const target = dbRef.current.users.find((u) => u.id === userId);
+      if (!target) return;
+      if (currentUser?.id === userId) {
+        notify('You cannot delete the currently signed-in account.', 'warning');
+        return;
+      }
+      if (
+        target.role === 'system_admin' &&
+        dbRef.current.users.filter((u) => u.role === 'system_admin').length <= 1
+      ) {
+        notify('At least one System Admin account must remain.', 'warning');
+        return;
+      }
+      const entry = makeAuditEntry(
+        currentUser?.fullName ?? 'Admin',
+        currentUser?.role ?? 'system_admin',
+        'USER_DELETED',
+        `${target.fullName} (${target.role})`,
+        `Deleted account ${target.email}.`,
+        'warning'
+      );
+      commitDb((prev) => ({
+        ...prev,
+        users: prev.users.filter((u) => u.id !== userId),
+        auditLogs: [entry, ...prev.auditLogs].slice(0, 120),
+      }));
+      runCloudTask(async (uid) => {
+        await removeDirectoryUser(uid, userId);
+        await syncAuditLog(uid, entry);
+      });
+      notify(`Deleted account ${target.fullName}.`, 'info');
     },
     [commitDb, currentUser, notify, runCloudTask]
   );
@@ -978,6 +1017,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     updateCalendar,
     upsertSchool,
     upsertUser,
+    deleteUser,
     bulkUpdateUsers,
     upsertClassMapping,
     deleteClassMapping,

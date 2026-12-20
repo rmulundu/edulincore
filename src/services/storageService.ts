@@ -9,9 +9,29 @@ import {
 const DB_STORAGE_KEY = 'edulincore_enterprise_db_v1';
 const SESSION_STORAGE_KEY = 'edulincore_active_user_id_v1';
 
+const LEGACY_DEMO_USER_IDS = new Set([
+  'usr_prov_1',
+  'usr_debs_1',
+  'usr_it_5',
+  'usr_tch_30',
+  'usr_tch_32',
+  'usr_stu_1',
+  'usr_stu_3',
+  'usr_par_1',
+]);
+
 function migrateAdminSecurityDefaults(state: AppDatabaseState): { state: AppDatabaseState; changed: boolean } {
   let changed = false;
-  const users = state.users.map((u) => {
+
+  const filteredUsers = state.users.filter((u) => {
+    if (LEGACY_DEMO_USER_IDS.has(u.id)) {
+      changed = true;
+      return false;
+    }
+    return true;
+  });
+
+  const users = filteredUsers.map((u) => {
     if (u.role === 'system_admin' && !u.passwordHash && u.mustChangePassword === undefined) {
       changed = true;
       return {
@@ -24,7 +44,54 @@ function migrateAdminSecurityDefaults(state: AppDatabaseState): { state: AppData
     }
     return u;
   });
-  return changed ? { state: { ...state, users }, changed: true } : { state, changed: false };
+
+  const classMappings = state.classMappings.map((cm) => {
+    if (cm.classTeacherId && LEGACY_DEMO_USER_IDS.has(cm.classTeacherId)) {
+      changed = true;
+      const { classTeacherId: _removed, ...rest } = cm;
+      return rest;
+    }
+    return cm;
+  });
+
+  const teacherAssignments = state.teacherAssignments.filter((ta) => {
+    if (LEGACY_DEMO_USER_IDS.has(ta.teacherId)) {
+      changed = true;
+      return false;
+    }
+    return true;
+  });
+
+  const students = state.students.map((st) => {
+    if (st.parentId && LEGACY_DEMO_USER_IDS.has(st.parentId)) {
+      changed = true;
+      const { parentId: _removed, ...rest } = st;
+      return rest;
+    }
+    return st;
+  });
+
+  const messages = state.messages.filter((msg) => {
+    if (LEGACY_DEMO_USER_IDS.has(msg.parentId) || LEGACY_DEMO_USER_IDS.has(msg.teacherId)) {
+      changed = true;
+      return false;
+    }
+    return true;
+  });
+
+  return changed
+    ? {
+        state: {
+          ...state,
+          users,
+          classMappings,
+          teacherAssignments,
+          students,
+          messages,
+        },
+        changed: true,
+      }
+    : { state, changed: false };
 }
 
 export function loadDatabase(): AppDatabaseState {

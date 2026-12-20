@@ -10,6 +10,7 @@ import {
   RotateCcw,
   KeyRound,
   Pencil,
+  Trash2,
 } from 'lucide-react';
 import { AppShell, type NavItem } from '../components/AppShell';
 import { AccountEditModal } from '../components/AccountEditModal';
@@ -31,11 +32,12 @@ const NAV_ITEMS: NavItem[] = [
 ];
 
 export default function SystemAdminPortal() {
-  const { db, updateCalendar, upsertSchool, upsertUser, resetDemoData, notify } = useAppDatabase();
+  const { db, currentUser, updateCalendar, upsertSchool, upsertUser, deleteUser, resetDemoData, notify } = useAppDatabase();
   const [activeTab, setActiveTab] = useState('overview');
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const [manageCredentialsOpen, setManageCredentialsOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<UserAccount | null>(null);
+  const [pendingDeleteUser, setPendingDeleteUser] = useState<UserAccount | null>(null);
   const [auditSearch, setAuditSearch] = useState('');
   const [severityFilter, setSeverityFilter] = useState<'all' | 'info' | 'warning' | 'critical'>('all');
   const [auditPage, setAuditPage] = useState(1);
@@ -432,14 +434,27 @@ export default function SystemAdminPortal() {
                           </button>
                         </td>
                         <td className="py-2.5 pl-3 text-right">
-                          <button
-                            type="button"
-                            onClick={() => setEditingUser(u)}
-                            className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1"
-                          >
-                            <Pencil className="w-3 h-3" />
-                            Edit
-                          </button>
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setEditingUser(u)}
+                              className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              Edit
+                            </button>
+                            {currentUser?.id !== u.id && (
+                              <button
+                                type="button"
+                                onClick={() => setPendingDeleteUser(u)}
+                                className="p-1.5 rounded-md border border-red-200 dark:border-red-900 bg-red-50/70 dark:bg-red-950/40 hover:bg-red-100 dark:hover:bg-red-900/50 text-red-600 dark:text-red-400"
+                                aria-label={`Delete ${u.fullName}`}
+                                title={`Delete ${u.fullName}`}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -574,6 +589,25 @@ export default function SystemAdminPortal() {
           onClose={() => setEditingUser(null)}
         />
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteUser)}
+        title="Delete User Account?"
+        description={
+          pendingDeleteUser
+            ? `Permanently remove ${pendingDeleteUser.fullName} (${pendingDeleteUser.email}) from the system directory?`
+            : ''
+        }
+        confirmLabel="Delete Account"
+        tone="danger"
+        onConfirm={() => {
+          if (pendingDeleteUser) {
+            deleteUser(pendingDeleteUser.id);
+          }
+          setPendingDeleteUser(null);
+        }}
+        onCancel={() => setPendingDeleteUser(null)}
+      />
     </AppShell>
   );
 }

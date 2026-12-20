@@ -93,7 +93,7 @@ export default function ParentsPortal() {
     sendMessage({
       parentId: currentUser.id,
       parentName: currentUser.fullName,
-      teacherId: assignedTeacher?.id ?? 'usr_tch_30',
+      teacherId: assignedTeacher?.id ?? 'unassigned',
       teacherName: assignedTeacher?.fullName ?? 'Class Teacher',
       studentId: activeChild.id,
       studentName: activeChild.fullName,

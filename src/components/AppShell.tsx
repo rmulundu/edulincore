@@ -211,23 +211,25 @@ export function AppShell({
           {!sidebarCollapsed && (
             <div className="p-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
               <CloudSyncCard compact />
-              <div className="rounded-xl bg-slate-50 dark:bg-slate-800/70 p-2.5">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  Switch Role Portal
-                </p>
-                <select
-                  aria-label="Switch active role portal"
-                  value={currentUser.id}
-                  onChange={(e) => loginByUserId(e.target.value)}
-                  className="mt-1.5 w-full min-h-[34px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-800 dark:text-slate-200"
-                >
-                  {db.users.map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {ROLE_DEFINITIONS[u.role].shortLabel} — {u.fullName}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {db.users.length > 1 && (
+                <div className="rounded-xl bg-slate-50 dark:bg-slate-800/70 p-2.5">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Switch Role Portal
+                  </p>
+                  <select
+                    aria-label="Switch active role portal"
+                    value={currentUser.id}
+                    onChange={(e) => loginByUserId(e.target.value)}
+                    className="mt-1.5 w-full min-h-[34px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-800 dark:text-slate-200"
+                  >
+                    {db.users.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {ROLE_DEFINITIONS[u.role].shortLabel} — {u.fullName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <button
                 type="button"
                 onClick={logout}
@@ -442,26 +444,28 @@ export function AppShell({
                   #/{portalMeta.slug}
                 </span>
               </button>
-              <div className="rounded-xl bg-slate-50 dark:bg-slate-800/70 p-2.5">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  Switch Role Portal
-                </p>
-                <select
-                  aria-label="Switch portal role on mobile"
-                  value={currentUser.id}
-                  onChange={(e) => {
-                    loginByUserId(e.target.value);
-                    setMobileNavOpen(false);
-                  }}
-                  className="mt-1.5 w-full min-h-[36px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-800 dark:text-slate-200"
-                >
-                  {db.users.map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {ROLE_DEFINITIONS[u.role].shortLabel} — {u.fullName}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {db.users.length > 1 && (
+                <div className="rounded-xl bg-slate-50 dark:bg-slate-800/70 p-2.5">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Switch Role Portal
+                  </p>
+                  <select
+                    aria-label="Switch portal role on mobile"
+                    value={currentUser.id}
+                    onChange={(e) => {
+                      loginByUserId(e.target.value);
+                      setMobileNavOpen(false);
+                    }}
+                    className="mt-1.5 w-full min-h-[36px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-800 dark:text-slate-200"
+                  >
+                    {db.users.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {ROLE_DEFINITIONS[u.role].shortLabel} — {u.fullName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <button
                 type="button"
                 onClick={() => {
