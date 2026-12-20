@@ -32,6 +32,7 @@ import {
   type ZambianTermScope,
 } from '../utils/zambianCalendar';
 import { PWAInstallButton } from './PWAInstallButton';
+import { CloudSyncCard } from './CloudSyncCard';
 
 type AuthScreen = 'landing' | 'school_login' | 'admin_login' | 'forgot_password';
 type AdminRoleOption = 'system_admin' | 'provincial_officer' | 'debs_officer';
@@ -387,6 +388,10 @@ export function LandingAuthView() {
               </button>
             </form>
 
+            <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
+              <CloudSyncCard />
+            </div>
+
             <div className="text-center pt-1">
               <button
                 type="button"
@@ -570,6 +575,10 @@ export function LandingAuthView() {
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
+
+          <div className="pt-3 border-t border-slate-200 dark:border-slate-800">
+            <CloudSyncCard />
+          </div>
 
           <p className="text-xs text-slate-600 dark:text-slate-400">
             Looking for school logins?{' '}

@@ -1,0 +1,306 @@
+{
+  "entities": {
+    "Workspace": {
+      "title": "Workspace",
+      "description": "Root institutional workspace owned by a verified Firebase user, storing live Edulincore records.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the workspace owner."
+        },
+        "ownerEmail": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 150,
+          "description": "Verified email address of the workspace owner."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Display label for the workspace."
+        },
+        "seeded": {
+          "type": "boolean",
+          "description": "True once initial school records have been pushed to cloud storage."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when workspace was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest workspace update."
+        }
+      },
+      "required": ["ownerUid", "ownerEmail", "displayName", "seeded", "createdAt", "updatedAt"]
+    },
+    "AcademicCalendar": {
+      "title": "AcademicCalendar",
+      "description": "Active academic year, term dates, moderation window, and publication flags.",
+      "type": "object",
+      "properties": {
+        "academicYear": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 9
+        },
+        "currentTerm": {
+          "type": "string",
+          "enum": ["Term 1", "Term 2", "Term 3"]
+        },
+        "termStartDate": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "termEndDate": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "marksEntryDeadline": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "moderationWindowOpen": {
+          "type": "boolean"
+        },
+        "resultsPublished": {
+          "type": "boolean"
+        },
+        "autoBackupSchedule": {
+          "type": "string",
+          "enum": ["off", "daily", "weekly"]
+        },
+        "lastAutoBackupAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["academicYear", "currentTerm", "termStartDate", "termEndDate", "marksEntryDeadline", "moderationWindowOpen", "resultsPublished", "autoBackupSchedule", "updatedAt"]
+    },
+    "School": {
+      "title": "School",
+      "description": "Registered Primary, Secondary, or Combined Zambian school.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "code": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "level": { "type": "string", "enum": ["Primary", "Secondary", "Combined"] },
+        "district": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "province": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "pricingPlan": { "type": "string", "enum": ["Starter Promotion", "First Plan", "Premium", "Annual Plan"] },
+        "paymentStatus": { "type": "string", "enum": ["Paid", "Partially Paid", "Unpaid"] },
+        "complianceScore": { "type": "number" },
+        "gradeSetupDone": { "type": "boolean" },
+        "lastSyncAt": { "type": "string", "maxLength": 40 },
+        "syncStatus": { "type": "string", "enum": ["Synced", "Pending Queue", "Attention"] },
+        "studentCount": { "type": "number" },
+        "teacherCount": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "code", "name", "level", "district", "province", "pricingPlan", "paymentStatus", "complianceScore", "gradeSetupDone", "lastSyncAt", "syncStatus", "studentCount", "teacherCount", "updatedAt"]
+    },
+    "DirectoryUser": {
+      "title": "DirectoryUser",
+      "description": "Institutional account record inside the private owner workspace (contains PII, strictly owner/admin only).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 150 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "role": { "type": "string", "enum": ["system_admin", "provincial_officer", "debs_officer", "school_it", "teacher", "student", "parent"] },
+        "schoolId": { "type": "number" },
+        "province": { "type": "string", "maxLength": 60 },
+        "district": { "type": "string", "maxLength": 80 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "childrenIds": { "type": "array", "description": "Bounded list of up to 20 linked student IDs for parent accounts." },
+        "levelFocus": { "type": "string", "enum": ["primary", "secondary"] },
+        "phoneNumber": { "type": "string", "maxLength": 30 },
+        "mustChangePassword": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "email", "fullName", "role", "active", "updatedAt"]
+    },
+    "ClassMapping": {
+      "title": "ClassMapping",
+      "description": "Mapping of school grade/form classes to curriculum track and assigned subjects.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolId": { "type": "number" },
+        "track": { "type": "string", "enum": ["primary", "secondary"] },
+        "gradeLevel": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "className": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "classTeacherId": { "type": "string", "maxLength": 128 },
+        "subjects": { "type": "array", "description": "Bounded list of up to 25 subject names." },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "schoolId", "track", "gradeLevel", "className", "subjects", "updatedAt"]
+    },
+    "StudentRecord": {
+      "title": "StudentRecord",
+      "description": "Student enrollment, attendance, conduct, and fee status record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "gender": { "type": "string", "enum": ["Male", "Female"] },
+        "schoolId": { "type": "number" },
+        "track": { "type": "string", "enum": ["primary", "secondary"] },
+        "gradeLevel": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "className": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "parentId": { "type": "string", "maxLength": 128 },
+        "attendanceRate": { "type": "number" },
+        "daysPresent": { "type": "number" },
+        "daysTotal": { "type": "number" },
+        "conductRating": { "type": "string", "enum": ["Exemplary", "Good", "Satisfactory", "Needs Review"] },
+        "feeStatus": { "type": "string", "enum": ["Cleared", "Partial Balance", "Balance Due"] },
+        "feeBalanceZmw": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "studentNumber", "fullName", "gender", "schoolId", "track", "gradeLevel", "className", "attendanceRate", "daysPresent", "daysTotal", "conductRating", "feeStatus", "feeBalanceZmw", "updatedAt"]
+    },
+    "GradeMark": {
+      "title": "GradeMark",
+      "description": "Learner subject assessment record supporting CBC (Forms 1-6) and OBC (Grades 10-12).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolId": { "type": "number" },
+        "track": { "type": "string", "enum": ["primary", "secondary"] },
+        "academicYear": { "type": "string", "minLength": 4, "maxLength": 9 },
+        "term": { "type": "string", "enum": ["Term 1", "Term 2", "Term 3"] },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "ca1": { "type": "number" },
+        "ca2": { "type": "number" },
+        "examScore": { "type": "number" },
+        "finalScore": { "type": "number" },
+        "gradeCode": { "type": "string", "minLength": 1, "maxLength": 4 },
+        "gradeLabel": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "gpaPoints": { "type": "number" },
+        "teacherRemark": { "type": "string", "maxLength": 255 },
+        "updatedBy": { "type": "string", "maxLength": 150 },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "pendingSync": { "type": "boolean" }
+      },
+      "required": ["id", "studentId", "schoolId", "track", "academicYear", "term", "subject", "ca1", "ca2", "examScore", "finalScore", "gradeCode", "gradeLabel", "gpaPoints", "teacherRemark", "updatedBy", "updatedAt"]
+    },
+    "ModerationSubmission": {
+      "title": "ModerationSubmission",
+      "description": "School exam batch submission reviewed by DEBS.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolId": { "type": "number" },
+        "schoolName": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "district": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "province": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "track": { "type": "string", "enum": ["primary", "secondary"] },
+        "gradeLevel": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "term": { "type": "string", "enum": ["Term 1", "Term 2", "Term 3"] },
+        "candidatesCount": { "type": "number" },
+        "passRate": { "type": "number" },
+        "meanScore": { "type": "number" },
+        "submittedBy": { "type": "string", "maxLength": 150 },
+        "submittedAt": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["Pending Review", "Approved", "Returned for Correction"] },
+        "moderatorNote": { "type": "string", "maxLength": 1000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "schoolId", "schoolName", "district", "province", "track", "gradeLevel", "term", "candidatesCount", "passRate", "meanScore", "submittedBy", "submittedAt", "status", "moderatorNote", "updatedAt"]
+    },
+    "ParentMessage": {
+      "title": "ParentMessage",
+      "description": "Direct parent-teacher communication message.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "parentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "parentName": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "teacherId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "teacherName": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "senderRole": { "type": "string", "enum": ["parent", "teacher"] },
+        "body": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "sentAt": { "type": "string", "maxLength": 40 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "parentId", "parentName", "teacherId", "teacherName", "studentId", "studentName", "senderRole", "body", "sentAt", "read", "createdAt"]
+    },
+    "AuditLogEntry": {
+      "title": "AuditLogEntry",
+      "description": "Immutable operational audit event.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "timestamp": { "type": "string", "maxLength": 40 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "actorRole": { "type": "string", "enum": ["system_admin", "provincial_officer", "debs_officer", "school_it", "teacher", "student", "parent"] },
+        "action": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "target": { "type": "string", "maxLength": 200 },
+        "details": { "type": "string", "maxLength": 1000 },
+        "severity": { "type": "string", "enum": ["info", "warning", "critical"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "timestamp", "actorName", "actorRole", "action", "target", "details", "severity", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/workspaces/{ownerUid}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "Root workspace owned by a verified authenticated user."
+    },
+    "/workspaces/{ownerUid}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/AcademicCalendar" },
+      "description": "Workspace academic calendar and publication settings (doc ID: calendar)."
+    },
+    "/workspaces/{ownerUid}/schools/{schoolId}": {
+      "schema": { "$ref": "#/entities/School" },
+      "description": "Schools managed inside the workspace."
+    },
+    "/workspaces/{ownerUid}/directory/{userId}": {
+      "schema": { "$ref": "#/entities/DirectoryUser" },
+      "description": "Institutional user directory containing PII; restricted strictly to workspace owner or platform admin."
+    },
+    "/workspaces/{ownerUid}/classMappings/{mappingId}": {
+      "schema": { "$ref": "#/entities/ClassMapping" },
+      "description": "Class-to-subject curriculum mappings."
+    },
+    "/workspaces/{ownerUid}/students/{studentId}": {
+      "schema": { "$ref": "#/entities/StudentRecord" },
+      "description": "Enrolled students inside the workspace."
+    },
+    "/workspaces/{ownerUid}/marks/{markId}": {
+      "schema": { "$ref": "#/entities/GradeMark" },
+      "description": "Student subject grade marks (CBC & OBC)."
+    },
+    "/workspaces/{ownerUid}/moderations/{moderationId}": {
+      "schema": { "$ref": "#/entities/ModerationSubmission" },
+      "description": "DEBS exam moderation submissions."
+    },
+    "/workspaces/{ownerUid}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ParentMessage" },
+      "description": "Parent-teacher messages."
+    },
+    "/workspaces/{ownerUid}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLogEntry" },
+      "description": "Immutable operational audit log entries."
+    }
+  }
+}

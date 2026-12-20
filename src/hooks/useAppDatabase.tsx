@@ -1,4 +1,5 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import type {
   AcademicCalendar,
   AppDatabaseState,
@@ -23,6 +24,24 @@ import {
 } from '../services/storageService';
 import { createBackupSnapshot, validateBackupPayload } from '../services/backupService';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { auth, googleProvider } from '../firebase/config';
+import {
+  ensureWorkspace,
+  pushWorkspaceState,
+  removeClassMapping,
+  removeMarksBatch,
+  removeStudentWithMarks,
+  subscribeWorkspace,
+  syncAuditLog,
+  syncCalendar,
+  syncClassMapping,
+  syncDirectoryUser,
+  syncMarksBatch,
+  syncMessage,
+  syncModeration,
+  syncSchool,
+  syncStudentsBatch,
+} from '../firebase/firestoreService';
 
 export interface ToastNotice {
   id: string;
@@ -30,14 +49,23 @@ export interface ToastNotice {
   message: string;
 }
 
+export type CloudSyncState = 'local' | 'connecting' | 'synced' | 'error';
+
 interface AppContextValue {
   db: AppDatabaseState;
   currentUser: UserAccount | null;
   isOnline: boolean;
   pendingSyncCount: number;
+  firebaseUser: User | null;
+  cloudSyncState: CloudSyncState;
+  cloudSeeded: boolean;
+  cloudBusy: boolean;
   toasts: ToastNotice[];
   notify: (message: string, tone?: ToastNotice['tone']) => void;
   dismissToast: (id: string) => void;
+  signInWithGoogle: () => Promise<void>;
+  signOutGoogle: () => Promise<void>;
+  pushLocalToCloud: () => Promise<void>;
   loginByUserId: (userId: string) => void;
   loginWithCredentials: (email: string, schoolName?: string) => boolean;
   logout: () => void;
@@ -71,7 +99,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [db, setDb] = useState<AppDatabaseState>(() => loadDatabase());
   const [activeUserId, setActiveUserId] = useState<string | null>(() => loadSavedUserId());
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
+  const [authReady, setAuthReady] = useState(false);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [cloudSyncState, setCloudSyncState] = useState<CloudSyncState>('local');
+  const [cloudSeeded, setCloudSeeded] = useState(false);
+  const [cloudBusy, setCloudBusy] = useState(false);
   const isOnline = useOnlineStatus();
+
+  const dbRef = useRef(db);
+  useEffect(() => {
+    dbRef.current = db;
+  }, [db]);
+
+  const cloudReadyRef = useRef<{ uid: string | null; seeded: boolean; online: boolean }>({
+    uid: null,
+    seeded: false,
+    online: isOnline,
+  });
+  useEffect(() => {
+    cloudReadyRef.current = {
+      uid: firebaseUser?.emailVerified ? firebaseUser.uid : null,
+      seeded: cloudSeeded,
+      online: isOnline,
+    };
+  }, [firebaseUser, cloudSeeded, isOnline]);
 
   const currentUser = useMemo(
     () => db.users.find((u) => u.id === activeUserId && u.active) ?? null,
@@ -109,6 +160,175 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [notify]
   );
 
+  const mergeRemote = useCallback(
+    (patch: (prev: AppDatabaseState) => AppDatabaseState) => {
+      setDb((prev) => {
+        const next = patch(prev);
+        saveDatabase(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const runCloudTask = useCallback(
+    (task: (uid: string) => Promise<void>) => {
+      const { uid, seeded, online } = cloudReadyRef.current;
+      if (!uid || !seeded || !online) return;
+      task(uid).catch((err) => {
+        setCloudSyncState('error');
+        const msg = err instanceof Error ? err.message : String(err);
+        let display = 'Cloud sync failed. Saved locally.';
+        try {
+          const parsed = JSON.parse(msg) as { error?: string };
+          if (parsed.error) display = `Cloud sync issue: ${parsed.error}`;
+        } catch {
+          display = `Cloud sync issue: ${msg}`;
+        }
+        notify(display, 'warning');
+      });
+    },
+    [notify]
+  );
+
+  // Listen for Firebase Auth state changes
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setFirebaseUser(user);
+      setAuthReady(true);
+      if (!user) {
+        setCloudSeeded(false);
+        setCloudSyncState('local');
+      }
+    });
+    return () => unsub();
+  }, []);
+
+  // Ensure workspace and subscribe to live Firestore updates once signed in with verified email
+  useEffect(() => {
+    if (!authReady || !firebaseUser) return;
+    if (!firebaseUser.emailVerified) {
+      setCloudSyncState('error');
+      notify('Please use a verified Google account to enable live cloud sync.', 'warning');
+      return;
+    }
+
+    let cancelled = false;
+    let unsubscribe: (() => void) | undefined;
+    setCloudSyncState('connecting');
+
+    ensureWorkspace(firebaseUser)
+      .then((meta) => {
+        if (cancelled) return;
+        setCloudSeeded(meta.seeded);
+        unsubscribe = subscribeWorkspace(
+          firebaseUser.uid,
+          {
+            onWorkspaceMeta: (m) => {
+              setCloudSeeded(m.seeded);
+              setCloudSyncState('synced');
+            },
+            onCalendar: (calendar) => mergeRemote((prev) => ({ ...prev, calendar })),
+            onSchools: (schools) => mergeRemote((prev) => ({ ...prev, schools })),
+            onDirectory: (users) => mergeRemote((prev) => ({ ...prev, users })),
+            onClassMappings: (classMappings) => mergeRemote((prev) => ({ ...prev, classMappings })),
+            onStudents: (students) => mergeRemote((prev) => ({ ...prev, students })),
+            onMarks: (marks) => mergeRemote((prev) => ({ ...prev, marks })),
+            onModerations: (moderations) => mergeRemote((prev) => ({ ...prev, moderations })),
+            onMessages: (messages) => mergeRemote((prev) => ({ ...prev, messages })),
+            onAuditLogs: (auditLogs) => mergeRemote((prev) => ({ ...prev, auditLogs })),
+          },
+          () => {
+            if (!cancelled) {
+              setCloudSyncState('error');
+            }
+          }
+        );
+        setCloudSyncState('synced');
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setCloudSyncState('error');
+          notify('Could not connect to Firebase Firestore. Continuing with local storage.', 'warning');
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
+  }, [authReady, firebaseUser, mergeRemote, notify]);
+
+  const signInWithGoogle = useCallback(async () => {
+    setCloudBusy(true);
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      notify(`Connected Google account: ${cred.user.email ?? cred.user.displayName ?? 'Verified User'}`, 'success');
+    } catch (err) {
+      const code = (err as { code?: string })?.code ?? '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        notify('Google sign-in cancelled.', 'info');
+      } else {
+        notify('Google sign-in failed. Ensure pop-ups are allowed and try again.', 'error');
+      }
+    } finally {
+      setCloudBusy(false);
+    }
+  }, [notify]);
+
+  const signOutGoogle = useCallback(async () => {
+    setCloudBusy(true);
+    try {
+      await signOut(auth);
+      setCloudSeeded(false);
+      setCloudSyncState('local');
+      notify('Disconnected from Firebase cloud sync. Using local storage.', 'info');
+    } catch {
+      notify('Could not disconnect Google account.', 'error');
+    } finally {
+      setCloudBusy(false);
+    }
+  }, [notify]);
+
+  const pushLocalToCloud = useCallback(async () => {
+    if (!firebaseUser || !firebaseUser.emailVerified) {
+      notify('Sign in with a verified Google account first.', 'warning');
+      return;
+    }
+    setCloudBusy(true);
+    setCloudSyncState('connecting');
+    try {
+      await ensureWorkspace(firebaseUser);
+      await pushWorkspaceState(firebaseUser.uid, dbRef.current);
+      setCloudSeeded(true);
+      setCloudSyncState('synced');
+      notify('Live Firebase database initialized and synced with your records.', 'success');
+    } catch {
+      setCloudSyncState('error');
+      notify('Failed to push records to Firebase. Check your connection and try again.', 'error');
+    } finally {
+      setCloudBusy(false);
+    }
+  }, [firebaseUser, notify]);
+
+  const makeAuditEntry = (
+    actorName: string,
+    actorRole: UserRole,
+    action: string,
+    target: string,
+    details: string,
+    severity: AuditLogEntry['severity'] = 'info'
+  ): AuditLogEntry => ({
+    id: `aud_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+    timestamp: new Date().toISOString(),
+    actorName,
+    actorRole,
+    action,
+    target,
+    details,
+    severity,
+  });
+
   const appendAudit = (
     state: AppDatabaseState,
     actorName: string,
@@ -118,38 +338,36 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     details: string,
     severity: AuditLogEntry['severity'] = 'info'
   ): AuditLogEntry[] => {
-    const entry: AuditLogEntry = {
-      id: `aud_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-      timestamp: new Date().toISOString(),
-      actorName,
-      actorRole,
-      action,
-      target,
-      details,
-      severity,
-    };
+    const entry = makeAuditEntry(actorName, actorRole, action, target, details, severity);
     return [entry, ...state.auditLogs].slice(0, 120);
   };
 
   // Auto-sync queued teacher gradebook entries when connection returns
   useEffect(() => {
     if (isOnline && pendingSyncCount > 0) {
+      const queuedMarks = dbRef.current.marks
+        .filter((m) => m.pendingSync)
+        .map((m) => ({ ...m, pendingSync: false }));
+      const entry = makeAuditEntry(
+        currentUser?.fullName ?? 'Offline Sync Service',
+        currentUser?.role ?? 'teacher',
+        'OFFLINE_QUEUE_SYNC',
+        `${pendingSyncCount} gradebook entries`,
+        'Automatically synchronized offline marks after connectivity restored.',
+        'info'
+      );
       commitDb((prev) => ({
         ...prev,
         marks: prev.marks.map((m) => (m.pendingSync ? { ...m, pendingSync: false } : m)),
-        auditLogs: appendAudit(
-          prev,
-          currentUser?.fullName ?? 'Offline Sync Service',
-          currentUser?.role ?? 'teacher',
-          'OFFLINE_QUEUE_SYNC',
-          `${pendingSyncCount} gradebook entries`,
-          'Automatically synchronized offline marks after connectivity restored.',
-          'info'
-        ),
+        auditLogs: [entry, ...prev.auditLogs].slice(0, 120),
       }));
+      runCloudTask(async (uid) => {
+        await syncMarksBatch(uid, queuedMarks);
+        await syncAuditLog(uid, entry);
+      });
       notify(`Synced ${pendingSyncCount} offline gradebook entries.`, 'success');
     }
-  }, [isOnline, pendingSyncCount, commitDb, currentUser, notify]);
+  }, [isOnline, pendingSyncCount, commitDb, currentUser, notify, runCloudTask]);
 
   const loginByUserId = useCallback(
     (userId: string) => {
@@ -189,78 +407,99 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const updateCalendar = useCallback(
     (patch: Partial<AcademicCalendar>) => {
+      const nextCalendar: AcademicCalendar = { ...dbRef.current.calendar, ...patch };
+      const entry = makeAuditEntry(
+        currentUser?.fullName ?? 'System Admin',
+        currentUser?.role ?? 'system_admin',
+        'CALENDAR_UPDATED',
+        `${patch.academicYear ?? nextCalendar.academicYear} · ${patch.currentTerm ?? nextCalendar.currentTerm}`,
+        'Updated academic term dates or publication controls.',
+        'info'
+      );
       commitDb((prev) => ({
         ...prev,
         calendar: { ...prev.calendar, ...patch },
-        auditLogs: appendAudit(
-          prev,
-          currentUser?.fullName ?? 'System Admin',
-          currentUser?.role ?? 'system_admin',
-          'CALENDAR_UPDATED',
-          `${patch.academicYear ?? prev.calendar.academicYear} · ${patch.currentTerm ?? prev.calendar.currentTerm}`,
-          'Updated academic term dates or publication controls.',
-          'info'
-        ),
+        auditLogs: [entry, ...prev.auditLogs].slice(0, 120),
       }));
+      runCloudTask(async (uid) => {
+        await syncCalendar(uid, nextCalendar);
+        await syncAuditLog(uid, entry);
+      });
       notify('Academic calendar configuration saved.', 'success');
     },
-    [commitDb, currentUser, notify]
+    [commitDb, currentUser, notify, runCloudTask]
   );
 
   const upsertSchool = useCallback(
     (school: School) => {
+      const exists = dbRef.current.schools.some((s) => s.id === school.id);
+      const entry = makeAuditEntry(
+        currentUser?.fullName ?? 'Admin',
+        currentUser?.role ?? 'system_admin',
+        exists ? 'SCHOOL_UPDATED' : 'SCHOOL_CREATED',
+        school.name,
+        `${school.level} · ${school.district}, ${school.province}`,
+        'info'
+      );
       commitDb((prev) => {
-        const exists = prev.schools.some((s) => s.id === school.id);
-        const schools = exists
+        const schools = prev.schools.some((s) => s.id === school.id)
           ? prev.schools.map((s) => (s.id === school.id ? school : s))
           : [school, ...prev.schools];
         return {
           ...prev,
           schools,
-          auditLogs: appendAudit(
-            prev,
-            currentUser?.fullName ?? 'Admin',
-            currentUser?.role ?? 'system_admin',
-            exists ? 'SCHOOL_UPDATED' : 'SCHOOL_CREATED',
-            school.name,
-            `${school.level} · ${school.district}, ${school.province}`,
-            'info'
-          ),
+          auditLogs: [entry, ...prev.auditLogs].slice(0, 120),
         };
+      });
+      runCloudTask(async (uid) => {
+        await syncSchool(uid, school);
+        await syncAuditLog(uid, entry);
       });
       notify(`Saved ${school.name}.`, 'success');
     },
-    [commitDb, currentUser, notify]
+    [commitDb, currentUser, notify, runCloudTask]
   );
 
   const upsertUser = useCallback(
     (user: UserAccount) => {
+      const exists = dbRef.current.users.some((u) => u.id === user.id);
+      const entry = makeAuditEntry(
+        currentUser?.fullName ?? 'Admin',
+        currentUser?.role ?? 'school_it',
+        exists ? 'USER_UPDATED' : 'USER_PROVISIONED',
+        `${user.fullName} (${user.role})`,
+        `Account status: ${user.active ? 'Active' : 'Suspended'}`,
+        'info'
+      );
       commitDb((prev) => {
-        const exists = prev.users.some((u) => u.id === user.id);
-        const users = exists
+        const users = prev.users.some((u) => u.id === user.id)
           ? prev.users.map((u) => (u.id === user.id ? user : u))
           : [user, ...prev.users];
         return {
           ...prev,
           users,
-          auditLogs: appendAudit(
-            prev,
-            currentUser?.fullName ?? 'Admin',
-            currentUser?.role ?? 'school_it',
-            exists ? 'USER_UPDATED' : 'USER_PROVISIONED',
-            `${user.fullName} (${user.role})`,
-            `Account status: ${user.active ? 'Active' : 'Suspended'}`,
-            'info'
-          ),
+          auditLogs: [entry, ...prev.auditLogs].slice(0, 120),
         };
+      });
+      runCloudTask(async (uid) => {
+        await syncDirectoryUser(uid, user);
+        await syncAuditLog(uid, entry);
       });
       notify(`Account saved for ${user.fullName}.`, 'success');
     },
-    [commitDb, currentUser, notify]
+    [commitDb, currentUser, notify, runCloudTask]
   );
 
   const upsertClassMapping = useCallback(
     (mapping: ClassMapping) => {
+      const entry = makeAuditEntry(
+        currentUser?.fullName ?? 'School IT',
+        currentUser?.role ?? 'school_it',
+        'CLASS_MAPPING_SAVED',
+        `${mapping.gradeLevel} ${mapping.className}`,
+        `Mapped ${mapping.subjects.length} subjects (${mapping.track}).`,
+        'info'
+      );
       commitDb((prev) => {
         const exists = prev.classMappings.some((c) => c.id === mapping.id);
         const classMappings = exists
@@ -269,83 +508,83 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return {
           ...prev,
           classMappings,
-          auditLogs: appendAudit(
-            prev,
-            currentUser?.fullName ?? 'School IT',
-            currentUser?.role ?? 'school_it',
-            'CLASS_MAPPING_SAVED',
-            `${mapping.gradeLevel} ${mapping.className}`,
-            `Mapped ${mapping.subjects.length} subjects (${mapping.track}).`,
-            'info'
-          ),
+          auditLogs: [entry, ...prev.auditLogs].slice(0, 120),
         };
+      });
+      runCloudTask(async (uid) => {
+        await syncClassMapping(uid, mapping);
+        await syncAuditLog(uid, entry);
       });
       notify(`Updated ${mapping.gradeLevel} ${mapping.className} subjects.`, 'success');
     },
-    [commitDb, currentUser, notify]
+    [commitDb, currentUser, notify, runCloudTask]
   );
 
   const deleteClassMapping = useCallback(
     (mappingId: string) => {
       const target = db.classMappings.find((c) => c.id === mappingId);
       if (!target) return;
+      const entry = makeAuditEntry(
+        currentUser?.fullName ?? 'School IT',
+        currentUser?.role ?? 'school_it',
+        'CLASS_MAPPING_DELETED',
+        `${target.gradeLevel} ${target.className}`,
+        `Removed ${target.track} class mapping.`,
+        'warning'
+      );
       commitDb((prev) => ({
         ...prev,
         classMappings: prev.classMappings.filter((c) => c.id !== mappingId),
-        auditLogs: appendAudit(
-          prev,
-          currentUser?.fullName ?? 'School IT',
-          currentUser?.role ?? 'school_it',
-          'CLASS_MAPPING_DELETED',
-          `${target.gradeLevel} ${target.className}`,
-          `Removed ${target.track} class mapping.`,
-          'warning'
-        ),
+        auditLogs: [entry, ...prev.auditLogs].slice(0, 120),
       }));
+      runCloudTask(async (uid) => {
+        await removeClassMapping(uid, mappingId);
+        await syncAuditLog(uid, entry);
+      });
       notify(`Deleted class ${target.gradeLevel} ${target.className}.`, 'info');
     },
-    [db.classMappings, commitDb, currentUser, notify]
+    [db.classMappings, commitDb, currentUser, notify, runCloudTask]
   );
 
   const bulkAddStudents = useCallback(
     (incoming: StudentRecord[]): number => {
-      let added = 0;
+      const seenNums = new Set(dbRef.current.students.map((s) => s.studentNumber.trim().toLowerCase()));
+      const uniqueNew: StudentRecord[] = [];
       let duplicateOrInvalid = 0;
-      commitDb((prev) => {
-        const seenNums = new Set(prev.students.map((s) => s.studentNumber.trim().toLowerCase()));
-        const uniqueNew: StudentRecord[] = [];
-        for (const s of incoming) {
-          const num = s.studentNumber.trim();
-          const name = s.fullName.trim();
-          if (!num || !name || !s.gradeLevel.trim() || !s.className.trim()) {
-            duplicateOrInvalid += 1;
-            continue;
-          }
-          const key = num.toLowerCase();
-          if (seenNums.has(key)) {
-            duplicateOrInvalid += 1;
-            continue;
-          }
-          seenNums.add(key);
-          uniqueNew.push({ ...s, studentNumber: num, fullName: name });
+      for (const s of incoming) {
+        const num = s.studentNumber.trim();
+        const name = s.fullName.trim();
+        if (!num || !name || !s.gradeLevel.trim() || !s.className.trim()) {
+          duplicateOrInvalid += 1;
+          continue;
         }
-        added = uniqueNew.length;
-        if (added === 0) return prev;
-        return {
+        const key = num.toLowerCase();
+        if (seenNums.has(key)) {
+          duplicateOrInvalid += 1;
+          continue;
+        }
+        seenNums.add(key);
+        uniqueNew.push({ ...s, studentNumber: num, fullName: name });
+      }
+      const added = uniqueNew.length;
+      if (added > 0) {
+        const entry = makeAuditEntry(
+          currentUser?.fullName ?? 'School IT',
+          currentUser?.role ?? 'school_it',
+          'STUDENT_ENROLLMENT',
+          `${added} learner record(s)`,
+          `Enrolled ${added} unique learner(s) (${duplicateOrInvalid} duplicate/invalid skipped).`,
+          'info'
+        );
+        commitDb((prev) => ({
           ...prev,
           students: [...uniqueNew, ...prev.students],
-          auditLogs: appendAudit(
-            prev,
-            currentUser?.fullName ?? 'School IT',
-            currentUser?.role ?? 'school_it',
-            'STUDENT_ENROLLMENT',
-            `${added} learner record(s)`,
-            `Enrolled ${added} unique learner(s) (${duplicateOrInvalid} duplicate/invalid skipped).`,
-            'info'
-          ),
-        };
-      });
-      if (added > 0) {
+          auditLogs: [entry, ...prev.auditLogs].slice(0, 120),
+        }));
+        runCloudTask(async (uid) => {
+          await syncStudentsBatch(uid, uniqueNew);
+          await syncAuditLog(uid, entry);
+        });
         notify(
           duplicateOrInvalid > 0
             ? `Enrolled ${added} student(s). Skipped ${duplicateOrInvalid} duplicate or incomplete row(s).`
@@ -357,30 +596,35 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       return added;
     },
-    [commitDb, currentUser, notify]
+    [commitDb, currentUser, notify, runCloudTask]
   );
 
   const deleteStudent = useCallback(
     (studentId: string) => {
       const target = db.students.find((s) => s.id === studentId);
       if (!target) return;
+      const markIds = db.marks.filter((m) => m.studentId === studentId).map((m) => m.id);
+      const entry = makeAuditEntry(
+        currentUser?.fullName ?? 'School IT',
+        currentUser?.role ?? 'school_it',
+        'STUDENT_DELETED',
+        `${target.fullName} (${target.studentNumber})`,
+        `Removed learner and associated grade marks from ${target.gradeLevel} ${target.className}.`,
+        'warning'
+      );
       commitDb((prev) => ({
         ...prev,
         students: prev.students.filter((s) => s.id !== studentId),
         marks: prev.marks.filter((m) => m.studentId !== studentId),
-        auditLogs: appendAudit(
-          prev,
-          currentUser?.fullName ?? 'School IT',
-          currentUser?.role ?? 'school_it',
-          'STUDENT_DELETED',
-          `${target.fullName} (${target.studentNumber})`,
-          `Removed learner and associated grade marks from ${target.gradeLevel} ${target.className}.`,
-          'warning'
-        ),
+        auditLogs: [entry, ...prev.auditLogs].slice(0, 120),
       }));
+      runCloudTask(async (uid) => {
+        await removeStudentWithMarks(uid, studentId, markIds);
+        await syncAuditLog(uid, entry);
+      });
       notify(`Removed ${target.fullName} (${target.studentNumber}).`, 'info');
     },
-    [db.students, commitDb, currentUser, notify]
+    [db.students, db.marks, commitDb, currentUser, notify, runCloudTask]
   );
 
   const upsertMarks = useCallback(
@@ -402,35 +646,42 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         notify('No valid marks (0–100) to save.', 'warning');
         return;
       }
+      const queueOffline = offlineMode || !isOnline;
+      const entry = makeAuditEntry(
+        currentUser?.fullName ?? 'Teacher',
+        currentUser?.role ?? 'teacher',
+        queueOffline ? 'OFFLINE_MARKS_QUEUED' : 'MARKS_PUBLISHED',
+        `${validMarks.length} subject mark(s)`,
+        queueOffline
+          ? 'Stored locally in offline gradebook queue pending sync.'
+          : 'Saved directly to verified academic record.',
+        'info'
+      );
       commitDb((prev) => {
         const map = new Map(prev.marks.map((m) => [m.id, m]));
         for (const m of validMarks) {
-          map.set(m.id, { ...m, pendingSync: offlineMode || !isOnline });
+          map.set(m.id, { ...m, pendingSync: queueOffline });
         }
         return {
           ...prev,
           marks: Array.from(map.values()),
-          auditLogs: appendAudit(
-            prev,
-            currentUser?.fullName ?? 'Teacher',
-            currentUser?.role ?? 'teacher',
-            offlineMode || !isOnline ? 'OFFLINE_MARKS_QUEUED' : 'MARKS_PUBLISHED',
-            `${validMarks.length} subject mark(s)`,
-            offlineMode || !isOnline
-              ? 'Stored locally in offline gradebook queue pending sync.'
-              : 'Saved directly to verified academic record.',
-            'info'
-          ),
+          auditLogs: [entry, ...prev.auditLogs].slice(0, 120),
         };
       });
+      if (!queueOffline) {
+        runCloudTask(async (uid) => {
+          await syncMarksBatch(uid, validMarks);
+          await syncAuditLog(uid, entry);
+        });
+      }
       notify(
-        offlineMode || !isOnline
+        queueOffline
           ? `Saved ${validMarks.length} mark(s) offline — queued for automatic sync.`
           : `Saved ${validMarks.length} gradebook mark(s).`,
-        offlineMode || !isOnline ? 'warning' : 'success'
+        queueOffline ? 'warning' : 'success'
       );
     },
-    [commitDb, currentUser, isOnline, notify]
+    [commitDb, currentUser, isOnline, notify, runCloudTask]
   );
 
   const resetTermMarks = useCallback(
@@ -453,77 +704,94 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           )
           .map((s) => s.id)
       );
-      const removedCount = db.marks.filter(
-        (m) => targetStudentIds.has(m.studentId) && m.term === term && m.subject === subject
-      ).length;
+      const removedIds = db.marks
+        .filter((m) => targetStudentIds.has(m.studentId) && m.term === term && m.subject === subject)
+        .map((m) => m.id);
+      const removedCount = removedIds.length;
       if (removedCount === 0) {
         notify(`No saved ${subject} marks found for ${gradeLevel} ${className} (${term}).`, 'info');
         return 0;
       }
+      const entry = makeAuditEntry(
+        currentUser?.fullName ?? 'Teacher',
+        currentUser?.role ?? 'teacher',
+        'TERM_MARKS_RESET',
+        `${gradeLevel} ${className} · ${subject} (${term})`,
+        `Reset ${removedCount} saved mark record(s).`,
+        'warning'
+      );
       commitDb((prev) => ({
         ...prev,
         marks: prev.marks.filter(
           (m) => !(targetStudentIds.has(m.studentId) && m.term === term && m.subject === subject)
         ),
-        auditLogs: appendAudit(
-          prev,
-          currentUser?.fullName ?? 'Teacher',
-          currentUser?.role ?? 'teacher',
-          'TERM_MARKS_RESET',
-          `${gradeLevel} ${className} · ${subject} (${term})`,
-          `Reset ${removedCount} saved mark record(s).`,
-          'warning'
-        ),
+        auditLogs: [entry, ...prev.auditLogs].slice(0, 120),
       }));
+      runCloudTask(async (uid) => {
+        await removeMarksBatch(uid, removedIds);
+        await syncAuditLog(uid, entry);
+      });
       notify(`Cleared ${removedCount} saved ${subject} mark(s) for ${term}.`, 'info');
       return removedCount;
     },
-    [db.students, db.marks, commitDb, currentUser, notify]
+    [db.students, db.marks, commitDb, currentUser, notify, runCloudTask]
   );
 
   const syncPendingMarks = useCallback((): number => {
-    const count = db.marks.filter((m) => m.pendingSync).length;
+    const queued = db.marks.filter((m) => m.pendingSync).map((m) => ({ ...m, pendingSync: false }));
+    const count = queued.length;
     if (count === 0) return 0;
+    const entry = makeAuditEntry(
+      currentUser?.fullName ?? 'Teacher',
+      currentUser?.role ?? 'teacher',
+      'MANUAL_SYNC_COMPLETED',
+      `${count} queued marks`,
+      'Synchronized local gradebook queue.',
+      'info'
+    );
     commitDb((prev) => ({
       ...prev,
       marks: prev.marks.map((m) => (m.pendingSync ? { ...m, pendingSync: false } : m)),
-      auditLogs: appendAudit(
-        prev,
-        currentUser?.fullName ?? 'Teacher',
-        currentUser?.role ?? 'teacher',
-        'MANUAL_SYNC_COMPLETED',
-        `${count} queued marks`,
-        'Synchronized local gradebook queue.',
-        'info'
-      ),
+      auditLogs: [entry, ...prev.auditLogs].slice(0, 120),
     }));
+    runCloudTask(async (uid) => {
+      await syncMarksBatch(uid, queued);
+      await syncAuditLog(uid, entry);
+    });
     notify(`Synchronized ${count} queued gradebook marks.`, 'success');
     return count;
-  }, [db.marks, commitDb, currentUser, notify]);
+  }, [db.marks, commitDb, currentUser, notify, runCloudTask]);
 
   const updateModeration = useCallback(
     (id: string, status: ModerationSubmission['status'], note: string) => {
-      commitDb((prev) => {
-        const targetMod = prev.moderations.find((m) => m.id === id);
-        return {
-          ...prev,
-          moderations: prev.moderations.map((m) =>
-            m.id === id ? { ...m, status, moderatorNote: note } : m
-          ),
-          auditLogs: appendAudit(
-            prev,
-            currentUser?.fullName ?? 'DEBS Officer',
-            currentUser?.role ?? 'debs_officer',
-            'EXAM_MODERATION_ACTION',
-            targetMod ? `${targetMod.schoolName} · ${targetMod.gradeLevel}` : id,
-            `Status set to ${status}. ${note}`,
-            status === 'Returned for Correction' ? 'warning' : 'info'
-          ),
-        };
-      });
+      const existingMod = dbRef.current.moderations.find((m) => m.id === id);
+      const updatedMod: ModerationSubmission | undefined = existingMod
+        ? { ...existingMod, status, moderatorNote: note }
+        : undefined;
+      const entry = makeAuditEntry(
+        currentUser?.fullName ?? 'DEBS Officer',
+        currentUser?.role ?? 'debs_officer',
+        'EXAM_MODERATION_ACTION',
+        existingMod ? `${existingMod.schoolName} · ${existingMod.gradeLevel}` : id,
+        `Status set to ${status}. ${note}`,
+        status === 'Returned for Correction' ? 'warning' : 'info'
+      );
+      commitDb((prev) => ({
+        ...prev,
+        moderations: prev.moderations.map((m) =>
+          m.id === id ? { ...m, status, moderatorNote: note } : m
+        ),
+        auditLogs: [entry, ...prev.auditLogs].slice(0, 120),
+      }));
+      if (updatedMod) {
+        runCloudTask(async (uid) => {
+          await syncModeration(uid, updatedMod);
+          await syncAuditLog(uid, entry);
+        });
+      }
       notify(`Moderation batch marked as ${status}.`, status === 'Approved' ? 'success' : 'warning');
     },
-    [commitDb, currentUser, notify]
+    [commitDb, currentUser, notify, runCloudTask]
   );
 
   const sendMessage = useCallback(
@@ -538,9 +806,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ...prev,
         messages: [...prev.messages, full],
       }));
+      runCloudTask(async (uid) => {
+        await syncMessage(uid, full);
+      });
       notify('Message delivered.', 'success');
     },
-    [commitDb, notify]
+    [commitDb, notify, runCloudTask]
   );
 
   const createSnapshot = useCallback(
@@ -624,9 +895,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     currentUser,
     isOnline,
     pendingSyncCount,
+    firebaseUser,
+    cloudSyncState,
+    cloudSeeded,
+    cloudBusy,
     toasts,
     notify,
     dismissToast,
+    signInWithGoogle,
+    signOutGoogle,
+    pushLocalToCloud,
     loginByUserId,
     loginWithCredentials,
     logout,

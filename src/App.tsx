@@ -3,6 +3,7 @@ import { AppProvider, useAppDatabase } from './hooks/useAppDatabase';
 import { LandingAuthView } from './components/LandingAuthView';
 import { PortalSkeleton } from './components/Skeleton';
 import { canAccessPortal } from './services/rbacService';
+import { ErrorBoundary } from './components/ErrorBoundary';
 
 const SystemAdminPortal = lazy(() => import('./portals/SystemAdminPortal'));
 const ProvincialPortal = lazy(() => import('./portals/ProvincialPortal'));
@@ -40,8 +41,10 @@ function PortalRouter() {
 
 export default function App() {
   return (
-    <AppProvider>
-      <PortalRouter />
-    </AppProvider>
+    <ErrorBoundary>
+      <AppProvider>
+        <PortalRouter />
+      </AppProvider>
+    </ErrorBoundary>
   );
 }

@@ -21,6 +21,7 @@ import { useTheme } from '../hooks/useTheme';
 import { ROLE_DEFINITIONS } from '../services/rbacService';
 import { PWAInstallButton } from './PWAInstallButton';
 import { OfflineIndicator } from './OfflineIndicator';
+import { CloudSyncCard } from './CloudSyncCard';
 
 export interface NavItem {
   id: string;
@@ -192,6 +193,7 @@ export function AppShell({
           {/* Role Switcher & Crimson Secure Logout matching Screenshots 6 & 7 */}
           {!sidebarCollapsed && (
             <div className="p-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+              <CloudSyncCard compact />
               <div className="rounded-xl bg-slate-50 dark:bg-slate-800/70 p-2.5">
                 <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   Switch Role Portal
@@ -394,6 +396,7 @@ export function AppShell({
             </nav>
 
             <div className="p-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5 shrink-0">
+              <CloudSyncCard compact />
               <div className="rounded-xl bg-slate-50 dark:bg-slate-800/70 p-2.5">
                 <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   Switch Role Portal
