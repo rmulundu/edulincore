@@ -1,19 +1,14 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   ArrowLeft,
-  CalendarDays,
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
   Compass,
   Eye,
   EyeOff,
   History,
   Menu,
   Moon,
-  Pause,
-  Play,
   ShieldCheck,
   Sun,
   Phone,
@@ -25,14 +20,16 @@ import {
 import type { UserRole } from '../types';
 import { useAppDatabase } from '../hooks/useAppDatabase';
 import { useTheme } from '../hooks/useTheme';
-import {
-  formatEventDateRange,
-  getDailyZambianCalendarHighlight,
-  type ZambianCalendarEvent,
-  type ZambianTermScope,
-} from '../utils/zambianCalendar';
 import { PWAInstallButton } from './PWAInstallButton';
-import { CloudSyncCard } from './CloudSyncCard';
+import { PortalLinksPanel } from './PortalLinksPanel';
+import {
+  getPortalHashForRole,
+  getPortalMetaByRole,
+  parsePortalHash,
+  setPortalHash,
+  type PortalRouteMeta,
+} from '../utils/portalRoutes';
+import { verifyPasswordHash } from '../utils/passwordUtils';
 
 type AuthScreen = 'landing' | 'school_login' | 'admin_login' | 'forgot_password';
 type AdminRoleOption = 'system_admin' | 'provincial_officer' | 'debs_officer';
@@ -41,9 +38,18 @@ export function LandingAuthView() {
   const { db, loginByUserId, notify } = useAppDatabase();
   const { theme, toggleTheme } = useTheme();
 
-  const [screen, setScreen] = useState<AuthScreen>('landing');
-  const [selectedRole, setSelectedRole] = useState<UserRole | ''>('');
-  const [adminRole, setAdminRole] = useState<AdminRoleOption>('system_admin');
+  const initialRoute = useMemo(
+    () => (typeof window !== 'undefined' ? parsePortalHash(window.location.hash) : { screen: 'landing' as const, role: null }),
+    []
+  );
+
+  const [screen, setScreen] = useState<AuthScreen>(initialRoute.screen);
+  const [selectedRole, setSelectedRole] = useState<UserRole | ''>(
+    initialRoute.screen === 'school_login' ? initialRoute.role : ''
+  );
+  const [adminRole, setAdminRole] = useState<AdminRoleOption>(
+    initialRoute.screen === 'admin_login' ? initialRoute.role : 'system_admin'
+  );
   const [schoolName, setSchoolName] = useState('');
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -52,18 +58,70 @@ export function LandingAuthView() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [resetEmail, setResetEmail] = useState('');
   const [resetSent, setResetSent] = useState(false);
-  const [calendarFilter, setCalendarFilter] = useState<'upcoming' | ZambianTermScope | 'public_holidays'>('upcoming');
-  const [eventsExpanded, setEventsExpanded] = useState(true);
   const [aboutExpanded, setAboutExpanded] = useState(false);
   const [contactExpanded, setContactExpanded] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [eventsTickerPaused, setEventsTickerPaused] = useState(false);
-  const [eventsHoverPaused, setEventsHoverPaused] = useState(false);
-  const [isDraggingEvents, setIsDraggingEvents] = useState(false);
 
-  const eventsScrollRef = useRef<HTMLDivElement>(null);
-  const dragStateRef = useRef({ active: false, startX: 0, startScrollLeft: 0 });
-  const subpixelScrollRef = useRef(0);
+  // Sync login view when URL hash changes (Back/Forward or opening a shared link)
+  useEffect(() => {
+    const handleHashChange = () => {
+      const parsed = parsePortalHash(window.location.hash);
+      setAuthError(null);
+      setScreen(parsed.screen);
+      if (parsed.screen === 'school_login') {
+        setSelectedRole(parsed.role);
+      } else if (parsed.screen === 'admin_login') {
+        setAdminRole(parsed.role);
+      }
+    };
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, []);
+
+  const openPortalEntry = (entry: PortalRouteMeta) => {
+    setMobileMenuOpen(false);
+    setAuthError(null);
+    setPortalHash(`#/${entry.slug}`);
+    if (entry.category === 'admin') {
+      setAdminRole(entry.role as AdminRoleOption);
+      setScreen('admin_login');
+    } else {
+      setSelectedRole(entry.role);
+      setScreen('school_login');
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openSchoolLogin = (role?: UserRole | '') => {
+    setMobileMenuOpen(false);
+    setAuthError(null);
+    const nextRole = role ?? '';
+    setSelectedRole(nextRole);
+    setScreen('school_login');
+    setPortalHash(nextRole ? getPortalHashForRole(nextRole) : '#/login');
+  };
+
+  const openAdminLogin = (role?: AdminRoleOption) => {
+    setMobileMenuOpen(false);
+    setAuthError(null);
+    const nextRole = role ?? adminRole;
+    setAdminRole(nextRole);
+    setScreen('admin_login');
+    setPortalHash(getPortalHashForRole(nextRole));
+  };
+
+  const goLanding = () => {
+    setMobileMenuOpen(false);
+    setAuthError(null);
+    setScreen('landing');
+    setPortalHash('#/');
+  };
+
+  const goForgotPassword = () => {
+    setAuthError(null);
+    setScreen('forgot_password');
+    setPortalHash('#/forgot-password');
+  };
 
   const navigateToSection = (sectionId: string) => {
     setMobileMenuOpen(false);
@@ -75,6 +133,7 @@ export function LandingAuthView() {
     }
     if (screen !== 'landing') {
       setScreen('landing');
+      setPortalHash('#/');
       window.setTimeout(() => {
         document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth' });
       }, 60);
@@ -85,19 +144,26 @@ export function LandingAuthView() {
     }
   };
 
-  const handleSchoolSignIn = (e: React.FormEvent) => {
+  const handleSchoolSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError(null);
 
     const needle = identifier.trim().toLowerCase();
+    if (!needle) {
+      setAuthError('Please enter your email, phone number, or ID number.');
+      return;
+    }
+
     const matched = db.users.find((u) => {
       if (!u.active) return false;
       if (selectedRole && u.role !== selectedRole) return false;
+      if (u.role === 'system_admin' || u.role === 'provincial_officer' || u.role === 'debs_officer') {
+        return false;
+      }
       const matchesIdentifier =
-        !needle ||
         u.email.toLowerCase() === needle ||
         (u.phoneNumber && u.phoneNumber.toLowerCase() === needle) ||
-        u.fullName.toLowerCase().includes(needle);
+        (u.studentId && u.studentId.toLowerCase() === needle);
       if (!matchesIdentifier) return false;
       if (schoolName.trim() && u.schoolId) {
         const sch = db.schools.find((s) => s.id === u.schoolId);
@@ -108,215 +174,141 @@ export function LandingAuthView() {
       return true;
     });
 
-    if (matched) {
-      loginByUserId(matched.id);
+    if (!matched) {
+      setAuthError('No matching institutional account found. Please verify your role, school name, and credentials.');
+      notify('Account lookup did not match. Verify your details.', 'error');
       return;
     }
 
-    if (selectedRole) {
-      const roleMatch = db.users.find((u) => u.role === selectedRole && u.active);
-      if (roleMatch && !needle) {
-        loginByUserId(roleMatch.id);
+    if (matched.passwordHash && matched.passwordSalt) {
+      const ok = await verifyPasswordHash(password, matched.passwordSalt, matched.passwordHash);
+      if (!ok) {
+        setAuthError('Incorrect password for this account.');
+        notify('Incorrect password. Please try again.', 'error');
         return;
       }
     }
 
-    setAuthError('No matching institutional account found. Please verify your role, school name, and credentials.');
-    notify('Account lookup did not match. Verify your details.', 'error');
+    loginByUserId(matched.id);
   };
 
-  const handleAdminSignIn = (e: React.FormEvent) => {
+  const handleAdminSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError(null);
+
     const needle = identifier.trim().toLowerCase();
+    if (!needle) {
+      setAuthError('Please enter your administrator email or phone number.');
+      return;
+    }
+
     const matched = db.users.find(
       (u) =>
         u.active &&
         u.role === adminRole &&
-        (!needle ||
-          u.email.toLowerCase() === needle ||
-          (u.phoneNumber && u.phoneNumber.toLowerCase() === needle) ||
-          u.fullName.toLowerCase().includes(needle))
+        (u.email.toLowerCase() === needle ||
+          (u.phoneNumber && u.phoneNumber.toLowerCase() === needle))
     );
 
-    if (matched) {
-      loginByUserId(matched.id);
+    if (!matched) {
+      setAuthError('Invalid credentials for the selected administrative role.');
+      notify('Administrative credentials did not match the selected role.', 'error');
       return;
     }
 
-    setAuthError('Invalid credentials for the selected administrative role.');
-    notify('Administrative credentials did not match the selected role.', 'error');
-  };
-
-  const dailyCalendar = useMemo(
-    () => getDailyZambianCalendarHighlight(new Date(), db.calendar),
-    [db.calendar]
-  );
-
-  const visibleCalendarEvents = useMemo<ZambianCalendarEvent[]>(() => {
-    switch (calendarFilter) {
-      case 'Term 1':
-      case 'Term 2':
-      case 'Term 3':
-        return dailyCalendar.allEvents.filter((ev) => ev.term === calendarFilter);
-      case 'public_holidays':
-        return dailyCalendar.allEvents.filter((ev) => ev.category === 'Public Holiday');
-      case 'upcoming':
-      default:
-        return dailyCalendar.upcomingEvents;
-    }
-  }, [calendarFilter, dailyCalendar]);
-
-  useEffect(() => {
-    const el = eventsScrollRef.current;
-    if (el) {
-      el.scrollLeft = 0;
-      subpixelScrollRef.current = 0;
-    }
-  }, [calendarFilter]);
-
-  useEffect(() => {
-    if (!eventsExpanded) return;
-    if (visibleCalendarEvents.length <= 1) return;
-    if (eventsTickerPaused || eventsHoverPaused || isDraggingEvents) return;
-    if (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      return;
-    }
-
-    let frameId = 0;
-    let lastTime = performance.now();
-
-    const step = (now: number) => {
-      const el = eventsScrollRef.current;
-      const dt = Math.min(64, now - lastTime);
-      lastTime = now;
-
-      if (el) {
-        const halfWidth = el.scrollWidth / 2;
-        if (halfWidth > 0) {
-          subpixelScrollRef.current += dt * 0.045;
-          if (subpixelScrollRef.current >= 1) {
-            const px = Math.floor(subpixelScrollRef.current);
-            subpixelScrollRef.current -= px;
-            el.scrollLeft += px;
-            if (el.scrollLeft >= halfWidth) {
-              el.scrollLeft -= halfWidth;
-            }
-          }
-        }
+    if (matched.passwordHash && matched.passwordSalt) {
+      if (!password) {
+        setAuthError('Please enter your administrator password.');
+        return;
       }
-      frameId = window.requestAnimationFrame(step);
-    };
-
-    frameId = window.requestAnimationFrame(step);
-    return () => window.cancelAnimationFrame(frameId);
-  }, [eventsExpanded, visibleCalendarEvents.length, eventsTickerPaused, eventsHoverPaused, isDraggingEvents]);
-
-  const slideEventsBy = (direction: -1 | 1) => {
-    const el = eventsScrollRef.current;
-    if (!el) return;
-    const halfWidth = el.scrollWidth / 2;
-    const stepPx = 314;
-
-    if (direction === -1 && el.scrollLeft < stepPx && halfWidth > 0) {
-      el.scrollLeft += halfWidth;
-    } else if (direction === 1 && halfWidth > 0 && el.scrollLeft + stepPx >= halfWidth * 1.5) {
-      el.scrollLeft -= halfWidth;
-    }
-    el.scrollBy({ left: direction * stepPx, behavior: 'smooth' });
-  };
-
-  const handleEventsScrollWrap = () => {
-    const el = eventsScrollRef.current;
-    if (!el || visibleCalendarEvents.length <= 1 || isDraggingEvents) return;
-    const halfWidth = el.scrollWidth / 2;
-    if (halfWidth <= 0) return;
-    if (el.scrollLeft >= halfWidth) {
-      el.scrollLeft -= halfWidth;
-    }
-  };
-
-  const handleEventsPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.pointerType === 'touch') return;
-    const el = eventsScrollRef.current;
-    if (!el) return;
-    dragStateRef.current = {
-      active: true,
-      startX: e.clientX,
-      startScrollLeft: el.scrollLeft,
-    };
-    setIsDraggingEvents(true);
-    el.setPointerCapture(e.pointerId);
-  };
-
-  const handleEventsPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragStateRef.current.active) return;
-    const el = eventsScrollRef.current;
-    if (!el) return;
-    const dx = e.clientX - dragStateRef.current.startX;
-    let nextScroll = dragStateRef.current.startScrollLeft - dx;
-    const halfWidth = el.scrollWidth / 2;
-    if (halfWidth > 0) {
-      if (nextScroll < 0) {
-        nextScroll += halfWidth;
-        dragStateRef.current.startX = e.clientX;
-        dragStateRef.current.startScrollLeft = nextScroll;
-      } else if (nextScroll >= halfWidth) {
-        nextScroll -= halfWidth;
-        dragStateRef.current.startX = e.clientX;
-        dragStateRef.current.startScrollLeft = nextScroll;
+      const ok = await verifyPasswordHash(password, matched.passwordSalt, matched.passwordHash);
+      if (!ok) {
+        setAuthError('Incorrect password for this administrator account.');
+        notify('Incorrect password. Please try again.', 'error');
+        return;
       }
     }
-    el.scrollLeft = nextScroll;
-  };
 
-  const endEventsDrag = (e?: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragStateRef.current.active) return;
-    dragStateRef.current.active = false;
-    setIsDraggingEvents(false);
-    if (e && eventsScrollRef.current?.hasPointerCapture(e.pointerId)) {
-      eventsScrollRef.current.releasePointerCapture(e.pointerId);
-    }
+    loginByUserId(matched.id);
   };
 
   if (screen === 'school_login') {
+    const activeMeta = selectedRole ? getPortalMetaByRole(selectedRole) : null;
+    const activeHeading = activeMeta ? activeMeta.label : 'School Login';
+
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col justify-center items-center px-4 py-10">
-        <div className="w-full max-w-md space-y-6">
-          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm p-7 space-y-5">
-            <div className="text-center space-y-1">
-              <h1 className="text-2xl font-bold text-slate-900 dark:text-white">
-                School Portal Login
-              </h1>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Sign in to your institutional account
-              </p>
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col">
+        <header className="bg-white/95 dark:bg-slate-900/95 border-b border-slate-200 dark:border-slate-800">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+            <button
+              type="button"
+              onClick={goLanding}
+              className="flex items-center gap-2 shrink-0 text-left"
+            >
+              <img
+                src={`${import.meta.env.BASE_URL}assets/aistudio/edulincore_logs_094f07b9.png`}
+                alt="Edulincore"
+                className="w-7 h-7 object-contain"
+              />
+              <span className="text-base font-extrabold tracking-tight text-blue-900 dark:text-blue-300">
+                Edulincore
+              </span>
+            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={toggleTheme}
+                className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                aria-label="Toggle light or dark mode"
+              >
+                {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              </button>
+              <button
+                type="button"
+                onClick={goLanding}
+                className="min-h-[36px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Home</span>
+              </button>
             </div>
+          </div>
+        </header>
+
+        <main className="flex-1 flex flex-col justify-center items-center px-4 py-10">
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm p-6 sm:p-7 space-y-5">
+            <h1 className="text-2xl font-bold text-center text-slate-900 dark:text-white">
+              {activeHeading}
+            </h1>
 
             <form onSubmit={handleSchoolSignIn} className="space-y-4">
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Select Role
+                Role
                 <select
                   value={selectedRole}
-                  onChange={(e) => setSelectedRole(e.target.value as UserRole | '')}
+                  onChange={(e) => {
+                    const nextRole = e.target.value as UserRole | '';
+                    setSelectedRole(nextRole);
+                    setPortalHash(nextRole ? getPortalHashForRole(nextRole) : '#/login');
+                  }}
                   className="mt-1.5 w-full min-h-[42px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
                 >
                   <option value="">-- Choose Role --</option>
                   <option value="school_it">School IT Officer</option>
-                  <option value="teacher">Teacher (Primary & Secondary)</option>
+                  <option value="teacher">Teacher</option>
                   <option value="student">Student</option>
                   <option value="parent">Parent / Guardian</option>
                 </select>
               </label>
 
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                School Name
+                School
                 <input
                   type="text"
                   list="edulincore-schools-list"
                   value={schoolName}
                   onChange={(e) => setSchoolName(e.target.value)}
-                  placeholder="Enter exact school name"
+                  autoComplete="organization"
                   className="mt-1.5 w-full min-h-[42px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
                 <datalist id="edulincore-schools-list">
@@ -327,52 +319,45 @@ export function LandingAuthView() {
               </label>
 
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Email, Phone, or ID Number
+                Email, Phone, or ID
                 <input
                   type="text"
+                  required
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
-                  placeholder="e.g. teacher@mansabasic.edu.zm or 0977323918"
+                  autoComplete="username"
                   className="mt-1.5 w-full min-h-[42px] px-3 rounded-lg border border-blue-200 dark:border-slate-700 bg-blue-50/50 dark:bg-slate-800 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </label>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Password
-                  <div className="relative mt-1.5">
-                    <input
-                      type={showPassword ? 'text' : 'password'}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="••••••••••"
-                      className="w-full min-h-[42px] pl-3 pr-10 rounded-lg border border-blue-200 dark:border-slate-700 bg-blue-50/50 dark:bg-slate-800 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((v) => !v)}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                </label>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                  Students can leave password blank if not required.
-                </p>
-              </div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                Password
+                <div className="relative mt-1.5">
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    autoComplete="current-password"
+                    className="w-full min-h-[42px] pl-3 pr-10 rounded-lg border border-blue-200 dark:border-slate-700 bg-blue-50/50 dark:bg-slate-800 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </label>
 
-              <div className="flex items-center justify-between text-xs">
+              <div className="flex items-center justify-end text-xs">
                 <button
                   type="button"
-                  onClick={() => {
-                    setAuthError(null);
-                    setScreen('forgot_password');
-                  }}
-                  className="text-blue-600 dark:text-blue-400 font-medium underline underline-offset-2 hover:text-blue-700"
+                  onClick={goForgotPassword}
+                  className="text-blue-600 dark:text-blue-400 font-medium hover:underline"
                 >
-                  Forgot Password?
+                  Forgot password?
                 </button>
               </div>
 
@@ -387,49 +372,44 @@ export function LandingAuthView() {
                 Sign In
               </button>
             </form>
-
-            <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
-              <CloudSyncCard />
-            </div>
-
-            <div className="text-center pt-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthError(null);
-                  setScreen('landing');
-                }}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-400 underline underline-offset-2 hover:text-slate-900 dark:hover:text-white"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                Return to Home
-              </button>
-            </div>
           </div>
-        </div>
+        </main>
+
+        <footer className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 py-4 px-4 text-center text-xs text-slate-500 dark:text-slate-400">
+          Edulincore © {new Date().getFullYear()}. All Rights Reserved. | Contact: 0977323918 |{' '}
+          <button type="button" onClick={() => navigateToSection('contact')} className="text-blue-600 dark:text-blue-400 hover:underline">
+            Contact Support
+          </button>
+        </footer>
       </div>
     );
   }
 
   if (screen === 'admin_login') {
+    const activeAdminMeta = getPortalMetaByRole(adminRole);
+
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col">
-        {/* Dark Admin Navbar matching original design */}
+        {/* Dark Admin Navbar */}
         <header className="bg-slate-950 text-white border-b border-slate-800 relative">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
             <button
               type="button"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                setScreen('landing');
-              }}
-              className="text-base font-bold tracking-tight text-white"
+              onClick={goLanding}
+              className="flex items-center gap-2 shrink-0 text-left"
             >
-              Edulincore
+              <img
+                src={`${import.meta.env.BASE_URL}assets/aistudio/edulincore_logs_094f07b9.png`}
+                alt="Edulincore"
+                className="w-7 h-7 object-contain"
+              />
+              <span className="text-base font-bold tracking-tight text-white">
+                Edulincore
+              </span>
             </button>
 
             <nav className="hidden md:flex items-center gap-5 text-sm text-slate-300">
-              <button type="button" onClick={() => setScreen('landing')} className="hover:text-white">
+              <button type="button" onClick={goLanding} className="hover:text-white">
                 Home
               </button>
               <button type="button" onClick={() => navigateToSection('about')} className="hover:text-white">
@@ -438,17 +418,35 @@ export function LandingAuthView() {
               <button type="button" onClick={() => navigateToSection('contact')} className="hover:text-white">
                 Contact
               </button>
+              <button
+                type="button"
+                onClick={toggleTheme}
+                className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg border border-slate-700 text-slate-300 hover:bg-slate-800 hover:text-white"
+                aria-label="Toggle light or dark mode"
+              >
+                {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              </button>
             </nav>
 
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen((v) => !v)}
-              className="md:hidden min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg border border-slate-800 bg-slate-900 text-slate-200 hover:bg-slate-800"
-              aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
-              aria-expanded={mobileMenuOpen}
-            >
-              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-            </button>
+            <div className="flex md:hidden items-center gap-2">
+              <button
+                type="button"
+                onClick={toggleTheme}
+                className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg border border-slate-800 bg-slate-900 text-slate-200 hover:bg-slate-800"
+                aria-label="Toggle light or dark mode"
+              >
+                {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen((v) => !v)}
+                className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg border border-slate-800 bg-slate-900 text-slate-200 hover:bg-slate-800"
+                aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+                aria-expanded={mobileMenuOpen}
+              >
+                {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+              </button>
+            </div>
           </div>
 
           {mobileMenuOpen && (
@@ -458,10 +456,7 @@ export function LandingAuthView() {
             >
               <button
                 type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  setScreen('landing');
-                }}
+                onClick={goLanding}
                 className="w-full min-h-[40px] px-3 rounded-lg text-left text-sm font-medium text-slate-200 hover:bg-slate-900"
               >
                 Home
@@ -484,115 +479,104 @@ export function LandingAuthView() {
           )}
         </header>
 
-        <main className="flex-1 flex flex-col items-center justify-center px-4 py-10 space-y-6">
-          <div className="text-center space-y-1">
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white">
-              System Administration
+        <main className="flex-1 flex flex-col items-center justify-center px-4 py-10 space-y-5">
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm p-6 sm:p-7 space-y-5">
+            <h1 className="text-2xl font-bold text-center text-slate-900 dark:text-white">
+              {activeAdminMeta.label}
             </h1>
-            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-              Sign in with your administrative credentials.
-            </p>
-          </div>
 
-          <form
-            onSubmit={handleAdminSignIn}
-            className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm p-6 space-y-4"
-          >
-            <label className="block text-xs font-semibold text-blue-900 dark:text-blue-300">
-              Role
-              <select
-                value={adminRole}
-                onChange={(e) => setAdminRole(e.target.value as AdminRoleOption)}
-                className="mt-1.5 w-full min-h-[42px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
-              >
-                <option value="system_admin">System Admin</option>
-                <option value="provincial_officer">PEO</option>
-                <option value="debs_officer">DEBS</option>
-              </select>
-            </label>
+            <form onSubmit={handleAdminSignIn} className="space-y-4">
+              <label className="block text-xs font-semibold text-blue-900 dark:text-blue-300">
+                Role
+                <select
+                  value={adminRole}
+                  onChange={(e) => {
+                    const nextRole = e.target.value as AdminRoleOption;
+                    setAdminRole(nextRole);
+                    setPortalHash(getPortalHashForRole(nextRole));
+                  }}
+                  className="mt-1.5 w-full min-h-[42px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                >
+                  <option value="system_admin">System Admin</option>
+                  <option value="provincial_officer">PEO</option>
+                  <option value="debs_officer">DEBS</option>
+                </select>
+              </label>
 
-            <label className="block text-xs font-semibold text-blue-900 dark:text-blue-300">
-              Administrator Email or Phone
-              <input
-                type="text"
-                required
-                value={identifier}
-                onChange={(e) => setIdentifier(e.target.value)}
-                placeholder="admin@edulincore.com or 0977323918"
-                className="mt-1.5 w-full min-h-[42px] px-3 rounded-lg border border-blue-200 dark:border-slate-700 bg-blue-50/50 dark:bg-slate-800 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
-              />
-            </label>
-
-            <label className="block text-xs font-semibold text-blue-900 dark:text-blue-300">
-              Password
-              <div className="relative mt-1.5">
+              <label className="block text-xs font-semibold text-blue-900 dark:text-blue-300">
+                Email or Phone
                 <input
-                  type={showPassword ? 'text' : 'password'}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••••"
-                  className="w-full min-h-[42px] pl-3 pr-10 rounded-lg border border-blue-200 dark:border-slate-700 bg-blue-50/50 dark:bg-slate-800 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  type="text"
+                  required
+                  value={identifier}
+                  onChange={(e) => setIdentifier(e.target.value)}
+                  autoComplete="username"
+                  className="mt-1.5 w-full min-h-[42px] px-3 rounded-lg border border-blue-200 dark:border-slate-700 bg-blue-50/50 dark:bg-slate-800 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
+              </label>
+
+              <label className="block text-xs font-semibold text-blue-900 dark:text-blue-300">
+                Password
+                <div className="relative mt-1.5">
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    autoComplete="current-password"
+                    className="w-full min-h-[42px] pl-3 pr-10 rounded-lg border border-blue-200 dark:border-slate-700 bg-blue-50/50 dark:bg-slate-800 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </label>
+
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <label className="inline-flex items-center gap-2 text-slate-600 dark:text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={rememberDevice}
+                    onChange={(e) => setRememberDevice(e.target.checked)}
+                    className="rounded border-slate-300 accent-blue-600"
+                  />
+                  Remember device
+                </label>
                 <button
                   type="button"
-                  onClick={() => setShowPassword((v) => !v)}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  onClick={goForgotPassword}
+                  className="text-blue-600 dark:text-blue-400 hover:underline"
                 >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  Forgot password?
                 </button>
               </div>
-            </label>
 
-            <div className="flex items-center justify-between text-xs">
-              <label className="inline-flex items-center gap-2 text-slate-600 dark:text-slate-300 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={rememberDevice}
-                  onChange={(e) => setRememberDevice(e.target.checked)}
-                  className="rounded border-slate-300 accent-blue-600"
-                />
-                Remember this device
-              </label>
+              {authError && (
+                <p className="text-xs text-red-600 dark:text-red-400 font-medium">{authError}</p>
+              )}
+
               <button
-                type="button"
-                onClick={() => setScreen('forgot_password')}
-                className="text-blue-600 dark:text-blue-400 hover:underline"
+                type="submit"
+                className="w-full min-h-[44px] rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
               >
-                Forgot password?
+                Sign In
+                <ArrowRight className="w-4 h-4" />
               </button>
-            </div>
-
-            {authError && (
-              <p className="text-xs text-red-600 dark:text-red-400 font-medium">{authError}</p>
-            )}
-
-            <button
-              type="submit"
-              className="w-full min-h-[44px] rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
-            >
-              Sign In as Admin
-              <ArrowRight className="w-4 h-4" />
-            </button>
-          </form>
-
-          <div className="pt-3 border-t border-slate-200 dark:border-slate-800">
-            <CloudSyncCard />
+            </form>
           </div>
 
-          <p className="text-xs text-slate-600 dark:text-slate-400">
-            Looking for school logins?{' '}
-            <button
-              type="button"
-              onClick={() => {
-                setAuthError(null);
-                setScreen('school_login');
-              }}
-              className="text-blue-600 dark:text-blue-400 font-semibold hover:underline"
-            >
-              Switch to School Portal
-            </button>
-          </p>
+          <button
+            type="button"
+            onClick={() => openSchoolLogin('')}
+            className="text-xs text-blue-600 dark:text-blue-400 font-semibold hover:underline"
+          >
+            School Login
+          </button>
         </main>
 
         <footer className="border-t border-slate-200 dark:border-slate-800 py-4 px-4 text-center text-xs text-slate-500 dark:text-slate-400">
@@ -607,62 +591,103 @@ export function LandingAuthView() {
 
   if (screen === 'forgot_password') {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center px-4 py-10">
-        <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm p-7 space-y-5">
-          <div className="text-center space-y-1">
-            <h1 className="text-xl font-bold text-slate-900 dark:text-white">Reset Account Password</h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Enter your registered institutional email or phone to request a reset code from your School IT Officer.
-            </p>
-          </div>
-
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              setResetSent(true);
-              notify('Password reset request logged for verification.', 'success');
-            }}
-            className="space-y-4"
-          >
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-              Registered Email or Phone
-              <input
-                type="text"
-                required
-                value={resetEmail}
-                onChange={(e) => setResetEmail(e.target.value)}
-                placeholder="e.g. teacher@mansabasic.edu.zm"
-                className="mt-1.5 w-full min-h-[42px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
-              />
-            </label>
-
-            {resetSent && (
-              <p className="text-xs text-emerald-700 dark:text-emerald-400 font-medium bg-emerald-50 dark:bg-emerald-950/40 p-3 rounded-lg">
-                Reset request recorded. Contact your School IT Officer or Edulincore Support (0977323918) for immediate activation.
-              </p>
-            )}
-
-            <button
-              type="submit"
-              className="w-full min-h-[44px] rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold"
-            >
-              Send Reset Request
-            </button>
-          </form>
-
-          <div className="text-center">
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col">
+        <header className="bg-white/95 dark:bg-slate-900/95 border-b border-slate-200 dark:border-slate-800">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
             <button
               type="button"
-              onClick={() => {
-                setResetSent(false);
-                setScreen('school_login');
-              }}
-              className="text-xs text-slate-600 dark:text-slate-400 underline underline-offset-2"
+              onClick={goLanding}
+              className="flex items-center gap-2 shrink-0 text-left"
             >
-              ← Back to School Login
+              <img
+                src={`${import.meta.env.BASE_URL}assets/aistudio/edulincore_logs_094f07b9.png`}
+                alt="Edulincore"
+                className="w-7 h-7 object-contain"
+              />
+              <span className="text-base font-extrabold tracking-tight text-blue-900 dark:text-blue-300">
+                Edulincore
+              </span>
             </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={toggleTheme}
+                className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                aria-label="Toggle light or dark mode"
+              >
+                {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              </button>
+              <button
+                type="button"
+                onClick={goLanding}
+                className="min-h-[36px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Home</span>
+              </button>
+            </div>
           </div>
-        </div>
+        </header>
+
+        <main className="flex-1 flex items-center justify-center px-4 py-10">
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm p-6 sm:p-7 space-y-5">
+            <h1 className="text-xl font-bold text-center text-slate-900 dark:text-white">
+              Reset Password
+            </h1>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                setResetSent(true);
+                notify('Password reset request logged for verification.', 'success');
+              }}
+              className="space-y-4"
+            >
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                Email or Phone
+                <input
+                  type="text"
+                  required
+                  value={resetEmail}
+                  onChange={(e) => setResetEmail(e.target.value)}
+                  autoComplete="email"
+                  className="mt-1.5 w-full min-h-[42px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </label>
+
+              {resetSent && (
+                <p className="text-xs text-emerald-700 dark:text-emerald-400 font-medium bg-emerald-50 dark:bg-emerald-950/40 p-3 rounded-lg">
+                  Reset request recorded. Contact your School IT Officer or Edulincore Support (0977323918) for immediate activation.
+                </p>
+              )}
+
+              <button
+                type="submit"
+                className="w-full min-h-[44px] rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition-colors"
+              >
+                Send Reset Request
+              </button>
+            </form>
+
+            <div className="text-center">
+              <button
+                type="button"
+                onClick={() => {
+                  setResetSent(false);
+                  openSchoolLogin('');
+                }}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-400 underline underline-offset-2 hover:text-slate-900 dark:hover:text-white"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                Back to School Login
+              </button>
+            </div>
+          </div>
+        </main>
+
+        <footer className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 py-4 px-4 text-center text-xs text-slate-500 dark:text-slate-400">
+          Edulincore © {new Date().getFullYear()}. All Rights Reserved. | Contact: 0977323918
+        </footer>
       </div>
     );
   }
@@ -767,22 +792,14 @@ export function LandingAuthView() {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    setAuthError(null);
-                    setScreen('school_login');
-                  }}
+                  onClick={() => openSchoolLogin('')}
                   className="min-h-[36px] px-3 rounded-lg bg-blue-900 text-white text-xs font-semibold"
                 >
                   School Login
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    setAuthError(null);
-                    setScreen('admin_login');
-                  }}
+                  onClick={() => openAdminLogin()}
                   className="min-h-[36px] px-3 rounded-lg border border-blue-900 dark:border-blue-400 text-blue-900 dark:text-blue-300 text-xs font-semibold"
                 >
                   Admin
@@ -794,10 +811,10 @@ export function LandingAuthView() {
       </header>
 
       <main className="flex-1">
-        {/* Centered Hero Section Matching Screenshot 3 */}
+        {/* Clean Centered Hero Section */}
         <section
           id="home"
-          className="bg-gradient-to-b from-slate-50/80 via-white to-slate-50/60 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950 pt-14 sm:pt-20 pb-14 px-4 sm:px-6"
+          className="bg-gradient-to-b from-slate-50/80 via-white to-slate-50/60 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950 pt-12 sm:pt-16 pb-12 px-4 sm:px-6"
         >
           <div className="max-w-4xl mx-auto text-center space-y-5">
             <div className="space-y-2">
@@ -821,10 +838,7 @@ export function LandingAuthView() {
             <div className="pt-3 flex flex-wrap items-center justify-center gap-3.5">
               <button
                 type="button"
-                onClick={() => {
-                  setAuthError(null);
-                  setScreen('school_login');
-                }}
+                onClick={() => openSchoolLogin('')}
                 className="min-h-[46px] px-7 rounded-lg bg-blue-900 hover:bg-blue-950 text-white text-sm font-semibold inline-flex items-center gap-2 shadow-sm transition-colors"
               >
                 School Login
@@ -832,10 +846,7 @@ export function LandingAuthView() {
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setAuthError(null);
-                  setScreen('admin_login');
-                }}
+                onClick={() => openAdminLogin()}
                 className="min-h-[46px] px-7 rounded-lg border border-blue-900 dark:border-blue-400 bg-white dark:bg-slate-900 text-blue-900 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-slate-800 text-sm font-semibold inline-flex items-center gap-2 transition-colors"
               >
                 Admin Login
@@ -844,202 +855,11 @@ export function LandingAuthView() {
             </div>
           </div>
 
-          {/* Daily Events — Zambian School Calendar Box */}
-          <div id="daily-events" className="max-w-5xl mx-auto mt-12 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm p-5 sm:p-6 space-y-4">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-              <div className="flex items-center justify-between gap-2.5">
-                <div className="flex items-center gap-2.5">
-                  <CalendarDays className="w-4 h-4 text-blue-900 dark:text-blue-400 shrink-0" />
-                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-blue-900 dark:text-blue-300">
-                    DAILY EVENTS · ZAMBIAN SCHOOL CALENDAR ({new Date().getFullYear()})
-                  </h3>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setEventsExpanded((v) => !v)}
-                  aria-expanded={eventsExpanded}
-                  aria-label={eventsExpanded ? 'Hide Daily Events' : 'Expand Daily Events'}
-                  title={eventsExpanded ? 'Hide (-)' : 'Expand (+)'}
-                  className="md:hidden min-h-[30px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1 hover:bg-slate-100 dark:hover:bg-slate-700"
-                >
-                  <span className="font-mono-num text-sm leading-none">{eventsExpanded ? '-' : '+'}</span>
-                  <span>{eventsExpanded ? 'Hide' : 'Expand'}</span>
-                </button>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1.5">
-                {eventsExpanded && (
-                  <>
-                    {(
-                      [
-                        ['upcoming', 'Daily & Upcoming'],
-                        ['Term 1', 'Term 1'],
-                        ['Term 2', 'Term 2'],
-                        ['Term 3', 'Term 3'],
-                        ['public_holidays', 'Public Holidays'],
-                      ] as const
-                    ).map(([key, label]) => (
-                      <button
-                        key={key}
-                        type="button"
-                        onClick={() => setCalendarFilter(key)}
-                        className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold transition-colors ${
-                          calendarFilter === key
-                            ? 'bg-blue-900 text-white'
-                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                    <div className="flex items-center gap-1 pl-1">
-                      <button
-                        type="button"
-                        onClick={() => slideEventsBy(-1)}
-                        className="min-h-[30px] min-w-[30px] inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
-                        aria-label="Slide events left"
-                      >
-                        <ChevronLeft className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => slideEventsBy(1)}
-                        className="min-h-[30px] min-w-[30px] inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
-                        aria-label="Slide events right"
-                      >
-                        <ChevronRight className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setEventsTickerPaused((prev) => !prev)}
-                        className="min-h-[30px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors"
-                        aria-label={eventsTickerPaused ? 'Resume event animation' : 'Pause event animation'}
-                      >
-                        {eventsTickerPaused ? (
-                          <>
-                            <Play className="w-3 h-3" />
-                            Play
-                          </>
-                        ) : (
-                          <>
-                            <Pause className="w-3 h-3" />
-                            Pause
-                          </>
-                        )}
-                      </button>
-                    </div>
-                  </>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setEventsExpanded((v) => !v)}
-                  aria-expanded={eventsExpanded}
-                  aria-label={eventsExpanded ? 'Hide Daily Events' : 'Expand Daily Events'}
-                  title={eventsExpanded ? 'Hide (-)' : 'Expand (+)'}
-                  className="hidden md:inline-flex items-center gap-1 min-h-[30px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
-                >
-                  <span className="font-mono-num text-sm leading-none">{eventsExpanded ? '-' : '+'}</span>
-                  <span>{eventsExpanded ? 'Hide' : 'Expand'}</span>
-                </button>
-              </div>
-            </div>
-
-            {eventsExpanded && (
-              <div className="space-y-4">
-
-            {/* Today's Live Status Strip */}
-            <div className="rounded-xl border border-blue-100 dark:border-blue-900/50 bg-blue-50/70 dark:bg-blue-950/30 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div className="space-y-0.5">
-                <p className="text-xs font-bold text-blue-900 dark:text-blue-200">
-                  {dailyCalendar.statusHeadline}
-                </p>
-                <p className="text-[11px] text-slate-600 dark:text-slate-400">
-                  {dailyCalendar.statusDetail}
-                </p>
-              </div>
-              <div className="shrink-0 flex items-center gap-2 text-[11px] font-mono-num">
-                <span className="px-2.5 py-1 rounded-md bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-800 font-semibold text-blue-900 dark:text-blue-300">
-                  {dailyCalendar.activeTermLabel}
-                </span>
-                <span className="text-slate-500 dark:text-slate-400 hidden sm:inline">
-                  {dailyCalendar.formattedToday}
-                </span>
-              </div>
-            </div>
-
-            {/* Auto-Sliding & Manually Draggable / Swipeable Calendar Event Strip */}
-            <div
-              ref={eventsScrollRef}
-              onMouseEnter={() => setEventsHoverPaused(true)}
-              onMouseLeave={() => {
-                setEventsHoverPaused(false);
-                endEventsDrag();
-              }}
-              onPointerDown={handleEventsPointerDown}
-              onPointerMove={handleEventsPointerMove}
-              onPointerUp={endEventsDrag}
-              onPointerCancel={endEventsDrag}
-              onScroll={handleEventsScrollWrap}
-              className="overflow-x-auto no-scrollbar cursor-grab active:cursor-grabbing select-none"
-            >
-              <div key={calendarFilter} className="flex w-max">
-                {(visibleCalendarEvents.length > 1
-                  ? [...visibleCalendarEvents, ...visibleCalendarEvents]
-                  : visibleCalendarEvents
-                ).map((ev, idx) => {
-                  const isActiveToday =
-                    dailyCalendar.todayIso >= ev.startDate && dailyCalendar.todayIso <= ev.endDate;
-                  const categoryColors: Record<ZambianCalendarEvent['category'], string> = {
-                    'Term Date':
-                      'bg-blue-50 text-blue-800 border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800',
-                    'Public Holiday':
-                      'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800',
-                    Assessment:
-                      'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
-                  };
-                  const staggerClasses = [
-                    '',
-                    'stagger-delay-1',
-                    'stagger-delay-2',
-                    'stagger-delay-3',
-                    'stagger-delay-4',
-                    'stagger-delay-5',
-                  ];
-                  const staggerClass =
-                    staggerClasses[Math.min(idx % visibleCalendarEvents.length, staggerClasses.length - 1)];
-
-                  return (
-                    <div
-                      key={`${ev.id}-${idx}`}
-                      className={`w-[275px] sm:w-[300px] mr-3.5 shrink-0 rounded-xl border px-4 py-3 space-y-1.5 transition-colors animate-event-stagger ${staggerClass} ${
-                        isActiveToday
-                          ? 'border-blue-600 dark:border-blue-500 bg-blue-50/50 dark:bg-blue-950/25'
-                          : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-bold font-mono-num text-blue-800 dark:text-blue-300">
-                          {formatEventDateRange(ev.startDate, ev.endDate)} · {ev.term}
-                        </span>
-                        <span
-                          className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold ${categoryColors[ev.category]}`}
-                        >
-                          {isActiveToday ? 'Active Today' : ev.category}
-                        </span>
-                      </div>
-                      <p className="text-xs font-extrabold text-blue-900 dark:text-blue-200 truncate">
-                        {ev.title}
-                      </p>
-                      <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed line-clamp-2">
-                        {ev.description}
-                      </p>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-              </div>
-            )}
+          <div className="max-w-5xl mx-auto mt-9">
+            <PortalLinksPanel
+              onOpenPortal={openPortalEntry}
+              onCopied={(msg) => notify(msg, 'success')}
+            />
           </div>
         </section>
 

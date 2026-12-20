@@ -619,7 +619,7 @@ export default function SchoolItPortal() {
                 required
                 value={newStaffEmail}
                 onChange={(e) => setNewStaffEmail(e.target.value)}
-                placeholder="staff@mansabasic.edu.zm"
+                placeholder="Enter email address"
                 className="mt-1 w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
               />
             </label>

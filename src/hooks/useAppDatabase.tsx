@@ -36,12 +36,14 @@ import {
   syncCalendar,
   syncClassMapping,
   syncDirectoryUser,
+  syncDirectoryUsersBatch,
   syncMarksBatch,
   syncMessage,
   syncModeration,
   syncSchool,
   syncStudentsBatch,
 } from '../firebase/firestoreService';
+import { getPortalHashForRole, setPortalHash } from '../utils/portalRoutes';
 
 export interface ToastNotice {
   id: string;
@@ -72,6 +74,7 @@ interface AppContextValue {
   updateCalendar: (patch: Partial<AcademicCalendar>) => void;
   upsertSchool: (school: School) => void;
   upsertUser: (user: UserAccount) => void;
+  bulkUpdateUsers: (users: UserAccount[], auditAction?: string, auditDetails?: string) => Promise<void>;
   upsertClassMapping: (mapping: ClassMapping) => void;
   deleteClassMapping: (mappingId: string) => void;
   bulkAddStudents: (students: StudentRecord[]) => number;
@@ -369,12 +372,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [isOnline, pendingSyncCount, commitDb, currentUser, notify, runCloudTask]);
 
+  useEffect(() => {
+    if (currentUser) {
+      setPortalHash(getPortalHashForRole(currentUser.role));
+    }
+  }, [currentUser]);
+
   const loginByUserId = useCallback(
     (userId: string) => {
       const user = db.users.find((u) => u.id === userId && u.active);
       if (!user) return;
       saveActiveUserId(user.id);
       setActiveUserId(user.id);
+      setPortalHash(getPortalHashForRole(user.role));
       notify(`Signed in as ${user.fullName}`, 'success');
     },
     [db.users, notify]
@@ -393,6 +403,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       saveActiveUserId(candidate.id);
       setActiveUserId(candidate.id);
+      setPortalHash(getPortalHashForRole(candidate.role));
       notify(`Welcome back, ${candidate.fullName}`, 'success');
       return true;
     },
@@ -400,10 +411,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const logout = useCallback(() => {
+    const lastRole = currentUser?.role;
     saveActiveUserId(null);
     setActiveUserId(null);
+    if (lastRole) {
+      setPortalHash(getPortalHashForRole(lastRole));
+    }
     notify('Signed out cleanly.', 'info');
-  }, [notify]);
+  }, [currentUser?.role, notify]);
 
   const updateCalendar = useCallback(
     (patch: Partial<AcademicCalendar>) => {
@@ -488,6 +503,58 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       notify(`Account saved for ${user.fullName}.`, 'success');
     },
     [commitDb, currentUser, notify, runCloudTask]
+  );
+
+  const bulkUpdateUsers = useCallback(
+    async (
+      updatedUsers: UserAccount[],
+      auditAction = 'SYSTEM_CREDENTIALS_UPDATED',
+      auditDetails = `Updated profile details and credentials for ${updatedUsers.length} account(s).`
+    ) => {
+      if (updatedUsers.length === 0) return;
+      const entry = makeAuditEntry(
+        currentUser?.fullName ?? 'System Admin',
+        currentUser?.role ?? 'system_admin',
+        auditAction,
+        `${updatedUsers.length} system account(s)`,
+        auditDetails,
+        'info'
+      );
+      const updatedMap = new Map(updatedUsers.map((u) => [u.id, u]));
+      commitDb((prev) => ({
+        ...prev,
+        users: prev.users.map((u) => updatedMap.get(u.id) ?? u),
+        auditLogs: [entry, ...prev.auditLogs].slice(0, 120),
+      }));
+
+      const { uid, seeded, online } = cloudReadyRef.current;
+      if (uid && online) {
+        try {
+          if (seeded) {
+            await syncDirectoryUsersBatch(uid, updatedUsers);
+            await syncAuditLog(uid, entry);
+          } else {
+            const nextState: AppDatabaseState = {
+              ...dbRef.current,
+              users: dbRef.current.users.map((u) => updatedMap.get(u.id) ?? u),
+              auditLogs: [entry, ...dbRef.current.auditLogs].slice(0, 120),
+            };
+            await pushWorkspaceState(uid, nextState);
+            setCloudSeeded(true);
+          }
+          setCloudSyncState('synced');
+          notify('Profiles and credentials officially saved to Firebase database.', 'success');
+          return;
+        } catch {
+          setCloudSyncState('error');
+          notify('Saved locally. Cloud sync failed—please retry from Cloud Sync.', 'warning');
+          return;
+        }
+      }
+
+      notify('Profiles and credentials saved locally. Connect Google Cloud Sync to commit officially to Firebase.', 'success');
+    },
+    [commitDb, currentUser, notify]
   );
 
   const upsertClassMapping = useCallback(
@@ -911,6 +978,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     updateCalendar,
     upsertSchool,
     upsertUser,
+    bulkUpdateUsers,
     upsertClassMapping,
     deleteClassMapping,
     bulkAddStudents,

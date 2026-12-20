@@ -125,6 +125,8 @@ function toDirectoryUserPayload(user: UserAccount): Record<string, unknown> {
       : undefined,
     levelFocus: user.levelFocus,
     phoneNumber: user.phoneNumber?.slice(0, 30),
+    passwordHash: user.passwordHash?.slice(0, 128),
+    passwordSalt: user.passwordSalt?.slice(0, 128),
     mustChangePassword: user.mustChangePassword,
     active: Boolean(user.active),
     updatedAt: serverTimestamp(),
@@ -489,6 +491,8 @@ export function subscribeWorkspace(
             childrenIds: Array.isArray(x.childrenIds) ? x.childrenIds.map(String) : undefined,
             levelFocus: x.levelFocus as UserAccount['levelFocus'],
             phoneNumber: typeof x.phoneNumber === 'string' ? x.phoneNumber : undefined,
+            passwordHash: typeof x.passwordHash === 'string' ? x.passwordHash : undefined,
+            passwordSalt: typeof x.passwordSalt === 'string' ? x.passwordSalt : undefined,
             mustChangePassword: typeof x.mustChangePassword === 'boolean' ? x.mustChangePassword : undefined,
             active: Boolean(x.active),
           };
@@ -707,6 +711,19 @@ export async function syncDirectoryUser(ownerUid: string, user: UserAccount): Pr
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
+}
+
+export async function syncDirectoryUsersBatch(ownerUid: string, users: UserAccount[]): Promise<void> {
+  if (users.length === 0) return;
+  const ops: BatchWriteOp[] = users.map((user) => {
+    const id = ensureValidDocId(user.id);
+    return {
+      path: `workspaces/${ownerUid}/directory/${id}`,
+      docRef: doc(db, 'workspaces', ownerUid, 'directory', id),
+      data: toDirectoryUserPayload(user),
+    };
+  });
+  await commitInChunks(ops);
 }
 
 export async function syncClassMapping(ownerUid: string, mapping: ClassMapping): Promise<void> {

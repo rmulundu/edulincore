@@ -52,6 +52,8 @@ export interface UserAccount {
   childrenIds?: string[];
   levelFocus?: EducationTrack;
   phoneNumber?: string;
+  passwordHash?: string;
+  passwordSalt?: string;
   mustChangePassword?: boolean;
   active: boolean;
 }

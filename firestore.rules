@@ -161,7 +161,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'email', 'fullName', 'role', 'schoolId', 'province',
           'district', 'studentId', 'childrenIds', 'levelFocus', 'phoneNumber',
-          'mustChangePassword', 'active', 'updatedAt'
+          'passwordHash', 'passwordSalt', 'mustChangePassword', 'active', 'updatedAt'
         ])
         && isValidId(data.id)
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 150
@@ -177,6 +177,8 @@ service cloud.firestore {
         ))
         && (!('levelFocus' in data) || isTrack(data.levelFocus))
         && isOptionalString(data, 'phoneNumber', 30)
+        && isOptionalString(data, 'passwordHash', 128)
+        && isOptionalString(data, 'passwordSalt', 128)
         && isOptionalBool(data, 'mustChangePassword')
         && data.active is bool
         && data.updatedAt is timestamp;
@@ -421,7 +423,7 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'email', 'fullName', 'role', 'schoolId', 'province',
             'district', 'studentId', 'childrenIds', 'levelFocus', 'phoneNumber',
-            'mustChangePassword', 'active', 'updatedAt'
+            'passwordHash', 'passwordSalt', 'mustChangePassword', 'active', 'updatedAt'
           ]);
         allow delete: if isValidId(userId) && isWorkspaceOwner(ownerUid);
       }

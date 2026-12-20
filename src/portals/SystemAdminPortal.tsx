@@ -8,10 +8,12 @@ import {
   Plus,
   Search,
   RotateCcw,
+  KeyRound,
 } from 'lucide-react';
 import { AppShell, type NavItem } from '../components/AppShell';
 import { BackupRestorePanel } from '../components/BackupRestorePanel';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { FirstLoginSetupModal } from '../components/FirstLoginSetupModal';
 import { Pagination } from '../components/Pagination';
 import { useAppDatabase } from '../hooks/useAppDatabase';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
@@ -30,6 +32,7 @@ export default function SystemAdminPortal() {
   const { db, updateCalendar, upsertSchool, upsertUser, resetDemoData, notify } = useAppDatabase();
   const [activeTab, setActiveTab] = useState('overview');
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const [manageCredentialsOpen, setManageCredentialsOpen] = useState(false);
   const [auditSearch, setAuditSearch] = useState('');
   const [severityFilter, setSeverityFilter] = useState<'all' | 'info' | 'warning' | 'critical'>('all');
   const [auditPage, setAuditPage] = useState(1);
@@ -358,7 +361,7 @@ export default function SystemAdminPortal() {
                   required
                   value={newUserEmail}
                   onChange={(e) => setNewUserEmail(e.target.value)}
-                  placeholder="officer@edulincore.com"
+                  placeholder="Enter email address"
                   className="mt-1 w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
                 />
               </label>
@@ -385,7 +388,17 @@ export default function SystemAdminPortal() {
             </form>
 
             <div className="lg:col-span-8 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
-              <h2 className="text-base font-bold">Active RBAC Accounts ({db.users.length})</h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-bold">Active RBAC Accounts ({db.users.length})</h2>
+                <button
+                  type="button"
+                  onClick={() => setManageCredentialsOpen(true)}
+                  className="min-h-[34px] px-3 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 text-blue-800 dark:text-blue-200 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  Update Profiles & Credentials
+                </button>
+              </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs border-collapse">
                   <thead>
@@ -537,6 +550,13 @@ export default function SystemAdminPortal() {
         }}
         onCancel={() => setConfirmResetOpen(false)}
       />
+
+      {manageCredentialsOpen && (
+        <FirstLoginSetupModal
+          mode="manage"
+          onClose={() => setManageCredentialsOpen(false)}
+        />
+      )}
     </AppShell>
   );
 }

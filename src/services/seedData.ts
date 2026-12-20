@@ -236,6 +236,9 @@ export function createSeedDatabase(): AppDatabaseState {
         fullName: 'Robinson Mulundumina',
         role: 'system_admin',
         phoneNumber: '0977323918',
+        passwordSalt: 'edulincore_init_v1_admin_salt',
+        passwordHash: '8cf5a596b579a980d75b02366d2e9b0603f0a65dcf886bd97439be6c2f3a82fd',
+        mustChangePassword: true,
         active: true,
       },
       {

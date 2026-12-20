@@ -1,8 +1,31 @@
 import type { AppDatabaseState } from '../types';
 import { createSeedDatabase } from './seedData';
+import {
+  DEFAULT_ADMIN_EMAIL,
+  INITIAL_ADMIN_PASSWORD_HASH,
+  INITIAL_ADMIN_SALT,
+} from '../utils/passwordUtils';
 
 const DB_STORAGE_KEY = 'edulincore_enterprise_db_v1';
 const SESSION_STORAGE_KEY = 'edulincore_active_user_id_v1';
+
+function migrateAdminSecurityDefaults(state: AppDatabaseState): { state: AppDatabaseState; changed: boolean } {
+  let changed = false;
+  const users = state.users.map((u) => {
+    if (u.role === 'system_admin' && !u.passwordHash && u.mustChangePassword === undefined) {
+      changed = true;
+      return {
+        ...u,
+        email: u.email || DEFAULT_ADMIN_EMAIL,
+        passwordSalt: INITIAL_ADMIN_SALT,
+        passwordHash: INITIAL_ADMIN_PASSWORD_HASH,
+        mustChangePassword: true,
+      };
+    }
+    return u;
+  });
+  return changed ? { state: { ...state, users }, changed: true } : { state, changed: false };
+}
 
 export function loadDatabase(): AppDatabaseState {
   try {
@@ -10,18 +33,27 @@ export function loadDatabase(): AppDatabaseState {
     if (raw) {
       const parsed = JSON.parse(raw) as AppDatabaseState;
       if (parsed && typeof parsed.version === 'number' && Array.isArray(parsed.schools)) {
+        let current = parsed;
+        let dirty = false;
         if (!Array.isArray(parsed.schoolExamStats) || !Array.isArray(parsed.subjectExamStats)) {
           const seeded = createSeedDatabase();
-          const merged: AppDatabaseState = {
-            ...parsed,
+          current = {
+            ...current,
             schools: seeded.schools,
             schoolExamStats: seeded.schoolExamStats,
             subjectExamStats: seeded.subjectExamStats,
           };
-          saveDatabase(merged);
-          return merged;
+          dirty = true;
         }
-        return parsed;
+        const migrated = migrateAdminSecurityDefaults(current);
+        if (migrated.changed) {
+          current = migrated.state;
+          dirty = true;
+        }
+        if (dirty) {
+          saveDatabase(current);
+        }
+        return current;
       }
     }
   } catch {

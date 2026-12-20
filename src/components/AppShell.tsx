@@ -14,6 +14,8 @@ import {
   ChevronRight,
   Building2,
   User,
+  Link2,
+  Check,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useAppDatabase } from '../hooks/useAppDatabase';
@@ -22,6 +24,7 @@ import { ROLE_DEFINITIONS } from '../services/rbacService';
 import { PWAInstallButton } from './PWAInstallButton';
 import { OfflineIndicator } from './OfflineIndicator';
 import { CloudSyncCard } from './CloudSyncCard';
+import { copyTextToClipboard, getPortalMetaByRole, getPortalUrl } from '../utils/portalRoutes';
 
 export interface NavItem {
   id: string;
@@ -48,13 +51,27 @@ export function AppShell({
   portalSubtitle,
   children,
 }: AppShellProps) {
-  const { currentUser, db, loginByUserId, logout, toasts, dismissToast } = useAppDatabase();
+  const { currentUser, db, loginByUserId, logout, toasts, dismissToast, notify } = useAppDatabase();
   const { theme, toggleTheme } = useTheme();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [copiedPortalLink, setCopiedPortalLink] = useState(false);
 
   if (!currentUser) return null;
+
+  const portalMeta = getPortalMetaByRole(currentUser.role);
+  const handleCopyPortalLink = async () => {
+    const url = getPortalUrl(portalMeta.slug);
+    const ok = await copyTextToClipboard(url);
+    if (ok) {
+      setCopiedPortalLink(true);
+      notify(`Copied ${portalMeta.label} login URL.`, 'success');
+      window.setTimeout(() => setCopiedPortalLink(false), 2000);
+    } else {
+      notify('Could not copy portal link automatically.', 'warning');
+    }
+  };
 
   const activeNavItem = navItems.find((n) => n.id === activeTab);
 
@@ -252,11 +269,22 @@ export function AppShell({
 
             <div className="flex items-center gap-2 shrink-0">
               {userSchool && (
-                <span className="hidden sm:inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-white mr-1">
+                <span className="hidden md:inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-white mr-1">
                   <Building2 className="w-4 h-4 text-blue-200" />
                   {userSchool.name}
                 </span>
               )}
+
+              <button
+                type="button"
+                onClick={() => void handleCopyPortalLink()}
+                className="min-h-[38px] px-2.5 inline-flex items-center justify-center gap-1.5 rounded-lg border border-blue-500/70 bg-blue-800/70 text-white hover:bg-blue-800 text-xs font-semibold transition-colors"
+                aria-label={`Copy shareable login link for ${portalMeta.label}`}
+                title={`Copy ${portalMeta.label} link (#/${portalMeta.slug})`}
+              >
+                {copiedPortalLink ? <Check className="w-4 h-4 text-emerald-300" /> : <Link2 className="w-4 h-4" />}
+                <span className="hidden md:inline">{copiedPortalLink ? 'Copied' : 'Share Link'}</span>
+              </button>
 
               <PWAInstallButton compact />
 
@@ -397,6 +425,23 @@ export function AppShell({
 
             <div className="p-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5 shrink-0">
               <CloudSyncCard compact />
+              <button
+                type="button"
+                onClick={() => void handleCopyPortalLink()}
+                className="w-full min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-between gap-2 transition-colors"
+              >
+                <span className="inline-flex items-center gap-2 truncate">
+                  {copiedPortalLink ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  ) : (
+                    <Link2 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                  )}
+                  <span className="truncate">{copiedPortalLink ? 'Link Copied' : 'Copy Portal Link'}</span>
+                </span>
+                <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 shrink-0">
+                  #/{portalMeta.slug}
+                </span>
+              </button>
               <div className="rounded-xl bg-slate-50 dark:bg-slate-800/70 p-2.5">
                 <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   Switch Role Portal
