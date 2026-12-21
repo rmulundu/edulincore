@@ -20,7 +20,9 @@ import type {
   ModerationSubmission,
   ParentMessage,
   School,
+  SchoolAcademicConfig,
   StudentRecord,
+  TeacherAssignment,
   UserAccount,
   UserRole,
 } from '../types';
@@ -46,6 +48,8 @@ import {
   removeDirectoryUser,
   removeMarksBatch,
   removeStudentWithMarks,
+  removeTeacherAssignment,
+  removeTeacherAssignmentsBatch,
   resetCloudWorkspaceToDefaults,
   subscribeWorkspace,
   syncAuditLog,
@@ -57,8 +61,11 @@ import {
   syncMessage,
   syncModeration,
   syncSchool,
+  syncSchoolConfig,
   syncStudentsBatch,
+  syncTeacherAssignmentsBatch,
 } from '../firebase/firestoreService';
+import { buildAssignmentSlotKey } from '../utils/curriculumPresets';
 import { canManageUser, getAssignableRolesForActor } from '../services/rbacService';
 import { consumeVerifiedOtpChallenge } from '../services/otpService';
 import { getPortalHashForRole, setPortalHash } from '../utils/portalRoutes';
@@ -126,8 +133,14 @@ interface AppContextValue {
   }) => UserAccount | null;
   deleteUser: (userId: string) => void;
   bulkUpdateUsers: (users: UserAccount[], auditAction?: string, auditDetails?: string) => Promise<void>;
+  upsertSchoolConfig: (config: SchoolAcademicConfig) => void;
   upsertClassMapping: (mapping: ClassMapping) => void;
   deleteClassMapping: (mappingId: string) => void;
+  saveTeacherAssignments: (
+    assignments: Omit<TeacherAssignment, 'id'>[],
+    options?: { reassignConflicts?: boolean }
+  ) => { ok: boolean; savedCount: number; reassignedCount: number; conflicts: TeacherAssignment[] };
+  deleteTeacherAssignment: (assignmentId: string) => void;
   bulkAddStudents: (students: StudentRecord[]) => number;
   deleteStudent: (studentId: string) => void;
   upsertMarks: (marks: GradeMark[], offlineMode?: boolean) => void;
@@ -306,7 +319,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             onCalendar: (calendar) => mergeRemote((prev) => ({ ...prev, calendar })),
             onSchools: (schools) => mergeRemote((prev) => ({ ...prev, schools })),
             onDirectory: (users) => mergeRemote((prev) => ({ ...prev, users })),
+            onSchoolConfigs: (schoolConfigs) => mergeRemote((prev) => ({ ...prev, schoolConfigs })),
             onClassMappings: (classMappings) => mergeRemote((prev) => ({ ...prev, classMappings })),
+            onTeacherAssignments: (teacherAssignments) =>
+              mergeRemote((prev) => ({ ...prev, teacherAssignments })),
             onStudents: (students) => mergeRemote((prev) => ({ ...prev, students })),
             onMarks: (marks) => mergeRemote((prev) => ({ ...prev, marks })),
             onModerations: (moderations) => mergeRemote((prev) => ({ ...prev, moderations })),
@@ -980,21 +996,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         notify('At least one System Admin account must remain.', 'warning');
         return;
       }
+      const orphanedAssignmentIds = dbRef.current.teacherAssignments
+        .filter((a) => a.teacherId === userId)
+        .map((a) => a.id);
       const entry = makeAuditEntry(
         currentUser?.fullName ?? 'Admin',
         currentUser?.role ?? 'system_admin',
         'USER_DELETED',
         `${target.fullName} (${target.role})`,
-        `Deleted account ${target.email}.`,
+        orphanedAssignmentIds.length > 0
+          ? `Deleted account ${target.email} and cleared ${orphanedAssignmentIds.length} teaching assignment(s).`
+          : `Deleted account ${target.email}.`,
         'warning'
       );
       commitDb((prev) => ({
         ...prev,
         users: prev.users.filter((u) => u.id !== userId),
+        teacherAssignments: prev.teacherAssignments.filter((a) => a.teacherId !== userId),
         auditLogs: [entry, ...prev.auditLogs].slice(0, 120),
       }));
       runCloudTask(async (uid) => {
         await removeDirectoryUser(uid, userId);
+        if (orphanedAssignmentIds.length > 0) {
+          await removeTeacherAssignmentsBatch(uid, orphanedAssignmentIds);
+        }
         await syncAuditLog(uid, entry);
       });
       notify(`Deleted account ${target.fullName}.`, 'info');
@@ -1054,14 +1079,60 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [commitDb, currentUser, notify]
   );
 
+  const upsertSchoolConfig = useCallback(
+    (config: SchoolAcademicConfig) => {
+      const normalized: SchoolAcademicConfig = {
+        ...config,
+        updatedAt: new Date().toISOString(),
+      };
+      const entry = makeAuditEntry(
+        currentUser?.fullName ?? 'School IT',
+        currentUser?.role ?? 'school_it',
+        'SCHOOL_CONFIG_UPDATED',
+        `School #${normalized.schoolId}`,
+        `Curricula: ${normalized.enabledCurricula.join(' + ')} · ${normalized.gradeLevels.length} grade(s), ${normalized.classes.length} class stream(s), ${normalized.subjects.length} subject(s).`,
+        'info'
+      );
+      commitDb((prev) => {
+        const currentList = prev.schoolConfigs ?? [];
+        const exists = currentList.some((c) => c.schoolId === normalized.schoolId);
+        const schoolConfigs = exists
+          ? currentList.map((c) => (c.schoolId === normalized.schoolId ? normalized : c))
+          : [...currentList, normalized];
+        return {
+          ...prev,
+          schoolConfigs,
+          auditLogs: [entry, ...prev.auditLogs].slice(0, 120),
+        };
+      });
+      runCloudTask(async (uid) => {
+        await syncSchoolConfig(uid, normalized);
+        await syncAuditLog(uid, entry);
+      });
+    },
+    [commitDb, currentUser, runCloudTask]
+  );
+
   const upsertClassMapping = useCallback(
     (mapping: ClassMapping) => {
+      const allowedSubjects = new Set(mapping.subjects.map((s) => s.trim().toUpperCase()));
+      const removedAssignmentIds = dbRef.current.teacherAssignments
+        .filter(
+          (a) =>
+            a.schoolId === mapping.schoolId &&
+            a.track === mapping.track &&
+            a.gradeLevel === mapping.gradeLevel &&
+            a.className === mapping.className &&
+            !allowedSubjects.has(a.subject.trim().toUpperCase())
+        )
+        .map((a) => a.id);
+
       const entry = makeAuditEntry(
         currentUser?.fullName ?? 'School IT',
         currentUser?.role ?? 'school_it',
         'CLASS_MAPPING_SAVED',
         `${mapping.gradeLevel} ${mapping.className}`,
-        `Mapped ${mapping.subjects.length} subjects (${mapping.track}).`,
+        `Mapped ${mapping.subjects.length} subjects (${mapping.track}${mapping.curriculum ? ` · ${mapping.curriculum}` : ''}).`,
         'info'
       );
       commitDb((prev) => {
@@ -1069,14 +1140,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const classMappings = exists
           ? prev.classMappings.map((c) => (c.id === mapping.id ? mapping : c))
           : [...prev.classMappings, mapping];
+        const removedSet = new Set(removedAssignmentIds);
         return {
           ...prev,
           classMappings,
+          teacherAssignments: prev.teacherAssignments.filter((a) => !removedSet.has(a.id)),
           auditLogs: [entry, ...prev.auditLogs].slice(0, 120),
         };
       });
       runCloudTask(async (uid) => {
         await syncClassMapping(uid, mapping);
+        if (removedAssignmentIds.length > 0) {
+          await removeTeacherAssignmentsBatch(uid, removedAssignmentIds);
+        }
         await syncAuditLog(uid, entry);
       });
       notify(`Updated ${mapping.gradeLevel} ${mapping.className} subjects.`, 'success');
@@ -1086,28 +1162,159 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const deleteClassMapping = useCallback(
     (mappingId: string) => {
-      const target = db.classMappings.find((c) => c.id === mappingId);
+      const target = dbRef.current.classMappings.find((c) => c.id === mappingId);
       if (!target) return;
+      const orphanedIds = dbRef.current.teacherAssignments
+        .filter(
+          (a) =>
+            a.schoolId === target.schoolId &&
+            a.track === target.track &&
+            a.gradeLevel === target.gradeLevel &&
+            a.className === target.className
+        )
+        .map((a) => a.id);
       const entry = makeAuditEntry(
         currentUser?.fullName ?? 'School IT',
         currentUser?.role ?? 'school_it',
         'CLASS_MAPPING_DELETED',
         `${target.gradeLevel} ${target.className}`,
-        `Removed ${target.track} class mapping.`,
+        orphanedIds.length > 0
+          ? `Removed ${target.track} class mapping and ${orphanedIds.length} linked teacher assignment(s).`
+          : `Removed ${target.track} class mapping.`,
         'warning'
       );
+      const orphanSet = new Set(orphanedIds);
       commitDb((prev) => ({
         ...prev,
         classMappings: prev.classMappings.filter((c) => c.id !== mappingId),
+        teacherAssignments: prev.teacherAssignments.filter((a) => !orphanSet.has(a.id)),
         auditLogs: [entry, ...prev.auditLogs].slice(0, 120),
       }));
       runCloudTask(async (uid) => {
         await removeClassMapping(uid, mappingId);
+        if (orphanedIds.length > 0) {
+          await removeTeacherAssignmentsBatch(uid, orphanedIds);
+        }
         await syncAuditLog(uid, entry);
       });
       notify(`Deleted class ${target.gradeLevel} ${target.className}.`, 'info');
     },
-    [db.classMappings, commitDb, currentUser, notify, runCloudTask]
+    [commitDb, currentUser, notify, runCloudTask]
+  );
+
+  const saveTeacherAssignments = useCallback(
+    (
+      incoming: Omit<TeacherAssignment, 'id'>[],
+      options?: { reassignConflicts?: boolean }
+    ): { ok: boolean; savedCount: number; reassignedCount: number; conflicts: TeacherAssignment[] } => {
+      if (incoming.length === 0) {
+        return { ok: false, savedCount: 0, reassignedCount: 0, conflicts: [] };
+      }
+      const existing = dbRef.current.teacherAssignments;
+      const bySlot = new Map<string, TeacherAssignment>();
+      for (const a of existing) {
+        bySlot.set(buildAssignmentSlotKey(a), a);
+      }
+
+      const conflicts: TeacherAssignment[] = [];
+      const toUpsert: TeacherAssignment[] = [];
+      const toDeleteIds: string[] = [];
+      let reassignedCount = 0;
+
+      for (const raw of incoming) {
+        const key = buildAssignmentSlotKey(raw);
+        const currentHolder = bySlot.get(key);
+        if (currentHolder && currentHolder.teacherId !== raw.teacherId) {
+          if (!options?.reassignConflicts) {
+            conflicts.push(currentHolder);
+            continue;
+          }
+          toDeleteIds.push(currentHolder.id);
+          reassignedCount += 1;
+        }
+        if (currentHolder && currentHolder.teacherId === raw.teacherId) {
+          // Already assigned to the exact same teacher — skip duplicate
+          continue;
+        }
+        const safeId = `ta_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        const created: TeacherAssignment = { ...raw, id: safeId };
+        toUpsert.push(created);
+        bySlot.set(key, created);
+      }
+
+      if (conflicts.length > 0 && !options?.reassignConflicts) {
+        notify(
+          `${conflicts.length} selected class-subject slot(s) already belong to another teacher.`,
+          'warning'
+        );
+        return { ok: false, savedCount: 0, reassignedCount: 0, conflicts };
+      }
+
+      if (toUpsert.length === 0) {
+        notify('Selected assignments are already saved for this teacher.', 'info');
+        return { ok: true, savedCount: 0, reassignedCount: 0, conflicts: [] };
+      }
+
+      const deleteSet = new Set(toDeleteIds);
+      const entry = makeAuditEntry(
+        currentUser?.fullName ?? 'School IT',
+        currentUser?.role ?? 'school_it',
+        'TEACHER_ASSIGNMENTS_SAVED',
+        `${toUpsert[0].teacherName}`,
+        `Assigned ${toUpsert.length} class-subject slot(s)${reassignedCount > 0 ? ` (${reassignedCount} reassigned)` : ''}.`,
+        reassignedCount > 0 ? 'warning' : 'info'
+      );
+
+      commitDb((prev) => ({
+        ...prev,
+        teacherAssignments: [
+          ...prev.teacherAssignments.filter((a) => !deleteSet.has(a.id)),
+          ...toUpsert,
+        ],
+        auditLogs: [entry, ...prev.auditLogs].slice(0, 120),
+      }));
+      runCloudTask(async (uid) => {
+        if (toDeleteIds.length > 0) {
+          await removeTeacherAssignmentsBatch(uid, toDeleteIds);
+        }
+        await syncTeacherAssignmentsBatch(uid, toUpsert);
+        await syncAuditLog(uid, entry);
+      });
+      notify(
+        reassignedCount > 0
+          ? `Saved ${toUpsert.length} assignment(s) (${reassignedCount} reassigned).`
+          : `Saved ${toUpsert.length} teaching assignment(s).`,
+        'success'
+      );
+      return { ok: true, savedCount: toUpsert.length, reassignedCount, conflicts: [] };
+    },
+    [commitDb, currentUser, notify, runCloudTask]
+  );
+
+  const deleteTeacherAssignment = useCallback(
+    (assignmentId: string) => {
+      const target = dbRef.current.teacherAssignments.find((a) => a.id === assignmentId);
+      if (!target) return;
+      const entry = makeAuditEntry(
+        currentUser?.fullName ?? 'School IT',
+        currentUser?.role ?? 'school_it',
+        'TEACHER_ASSIGNMENT_REMOVED',
+        `${target.teacherName} · ${target.gradeLevel} ${target.className}`,
+        `Removed ${target.subject} teaching assignment.`,
+        'info'
+      );
+      commitDb((prev) => ({
+        ...prev,
+        teacherAssignments: prev.teacherAssignments.filter((a) => a.id !== assignmentId),
+        auditLogs: [entry, ...prev.auditLogs].slice(0, 120),
+      }));
+      runCloudTask(async (uid) => {
+        await removeTeacherAssignment(uid, assignmentId);
+        await syncAuditLog(uid, entry);
+      });
+      notify(`Removed ${target.subject} from ${target.teacherName} (${target.gradeLevel} ${target.className}).`, 'info');
+    },
+    [commitDb, currentUser, notify, runCloudTask]
   );
 
   const bulkAddStudents = useCallback(
@@ -1542,8 +1749,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     completeOtpPasswordReset,
     deleteUser,
     bulkUpdateUsers,
+    upsertSchoolConfig,
     upsertClassMapping,
     deleteClassMapping,
+    saveTeacherAssignments,
+    deleteTeacherAssignment,
     bulkAddStudents,
     deleteStudent,
     upsertMarks,

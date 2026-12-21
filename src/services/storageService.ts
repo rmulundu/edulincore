@@ -45,6 +45,7 @@ export function loadDatabase(): AppDatabaseState {
           ...parsed,
           schoolExamStats: Array.isArray(parsed.schoolExamStats) ? parsed.schoolExamStats : [],
           subjectExamStats: Array.isArray(parsed.subjectExamStats) ? parsed.subjectExamStats : [],
+          schoolConfigs: Array.isArray(parsed.schoolConfigs) ? parsed.schoolConfigs : [],
           teacherAssignments: Array.isArray(parsed.teacherAssignments) ? parsed.teacherAssignments : [],
           backups: Array.isArray(parsed.backups) ? parsed.backups : [],
         };

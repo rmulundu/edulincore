@@ -183,17 +183,45 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidSchoolConfig(data) {
+      return data.keys().hasAll(['schoolId', 'enabledCurricula', 'gradeLevels', 'classes', 'subjects', 'updatedAt'])
+        && data.keys().hasOnly(['schoolId', 'enabledCurricula', 'gradeLevels', 'classes', 'subjects', 'updatedAt'])
+        && data.schoolId is number && data.schoolId >= 1
+        && data.enabledCurricula is list && data.enabledCurricula.size() >= 1 && data.enabledCurricula.size() <= 2
+        && data.enabledCurricula[0] in ['OBC', 'CBC']
+        && data.gradeLevels is list && data.gradeLevels.size() <= 30
+        && data.classes is list && data.classes.size() <= 40
+        && data.subjects is list && data.subjects.size() <= 80
+        && data.updatedAt is timestamp;
+    }
+
     function isValidClassMapping(data) {
       return data.keys().hasAll(['id', 'schoolId', 'track', 'gradeLevel', 'className', 'subjects', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'schoolId', 'track', 'gradeLevel', 'className', 'classTeacherId', 'subjects', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'schoolId', 'track', 'curriculum', 'gradeLevel', 'className', 'classTeacherId', 'subjects', 'updatedAt'])
         && isValidId(data.id)
         && data.schoolId is number && data.schoolId >= 1
         && isTrack(data.track)
+        && (!('curriculum' in data) || data.curriculum in ['OBC', 'CBC'])
         && data.gradeLevel is string && data.gradeLevel.size() >= 1 && data.gradeLevel.size() <= 30
         && data.className is string && data.className.size() >= 1 && data.className.size() <= 50
         && isOptionalString(data, 'classTeacherId', 128)
         && data.subjects is list && data.subjects.size() <= 25
         && (data.subjects.size() == 0 || (data.subjects[0] is string && data.subjects[0].size() <= 100))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTeacherAssignment(data) {
+      return data.keys().hasAll(['id', 'teacherId', 'teacherName', 'schoolId', 'track', 'gradeLevel', 'className', 'subject', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'teacherId', 'teacherName', 'schoolId', 'track', 'gradeLevel', 'className', 'subject', 'isHod', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.teacherId)
+        && data.teacherName is string && data.teacherName.size() >= 1 && data.teacherName.size() <= 150
+        && data.schoolId is number && data.schoolId >= 1
+        && isTrack(data.track)
+        && data.gradeLevel is string && data.gradeLevel.size() >= 1 && data.gradeLevel.size() <= 30
+        && data.className is string && data.className.size() >= 1 && data.className.size() <= 50
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 100
+        && isOptionalBool(data, 'isHod')
         && data.updatedAt is timestamp;
     }
 
@@ -427,6 +455,27 @@ service cloud.firestore {
         allow delete: if isValidId(userId) && isWorkspaceOwner(ownerUid);
       }
 
+      // Independent School Academic Configs (curriculum, grade levels, classes, subjects)
+      match /schoolConfigs/{schoolId} {
+        allow get: if isValidId(schoolId) && isWorkspaceOwner(ownerUid);
+        allow list: if isWorkspaceOwner(ownerUid);
+        allow create: if isValidId(schoolId)
+          && isValidSchoolConfig(incoming())
+          && string(incoming().schoolId) == schoolId
+          && incoming().updatedAt == request.time
+          && isWorkspaceOwner(ownerUid)
+          && workspaceExists(ownerUid);
+        allow update: if isValidSchoolConfig(incoming())
+          && isValidId(schoolId)
+          && isWorkspaceOwner(ownerUid)
+          && incoming().schoolId == existing().schoolId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'enabledCurricula', 'gradeLevels', 'classes', 'subjects', 'updatedAt'
+          ]);
+        allow delete: if isValidId(schoolId) && isWorkspaceOwner(ownerUid);
+      }
+
       // Class-to-Subject Mappings
       match /classMappings/{mappingId} {
         allow get: if isValidId(mappingId) && isWorkspaceOwner(ownerUid);
@@ -443,9 +492,30 @@ service cloud.firestore {
           && incoming().id == existing().id
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'schoolId', 'track', 'gradeLevel', 'className', 'classTeacherId', 'subjects', 'updatedAt'
+            'schoolId', 'track', 'curriculum', 'gradeLevel', 'className', 'classTeacherId', 'subjects', 'updatedAt'
           ]);
         allow delete: if isValidId(mappingId) && isWorkspaceOwner(ownerUid);
+      }
+
+      // Granular Teacher-to-Class-Subject Assignments
+      match /teacherAssignments/{assignmentId} {
+        allow get: if isValidId(assignmentId) && isWorkspaceOwner(ownerUid);
+        allow list: if isWorkspaceOwner(ownerUid);
+        allow create: if isValidId(assignmentId)
+          && isValidTeacherAssignment(incoming())
+          && incoming().id == assignmentId
+          && incoming().updatedAt == request.time
+          && isWorkspaceOwner(ownerUid)
+          && workspaceExists(ownerUid);
+        allow update: if isValidTeacherAssignment(incoming())
+          && isValidId(assignmentId)
+          && isWorkspaceOwner(ownerUid)
+          && incoming().id == existing().id
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'teacherId', 'teacherName', 'schoolId', 'track', 'gradeLevel', 'className', 'subject', 'isHod', 'updatedAt'
+          ]);
+        allow delete: if isValidId(assignmentId) && isWorkspaceOwner(ownerUid);
       }
 
       // Student Records

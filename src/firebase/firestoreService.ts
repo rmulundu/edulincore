@@ -25,7 +25,11 @@ import type {
   ModerationSubmission,
   ParentMessage,
   School,
+  SchoolAcademicConfig,
+  SchoolGradeLevelConfig,
+  SchoolSubjectConfig,
   StudentRecord,
+  TeacherAssignment,
   UserAccount,
 } from '../types';
 
@@ -41,7 +45,9 @@ export interface WorkspaceSnapshotCallbacks {
   onCalendar?: (calendar: AcademicCalendar) => void;
   onSchools?: (schools: School[]) => void;
   onDirectory?: (users: UserAccount[]) => void;
+  onSchoolConfigs?: (configs: SchoolAcademicConfig[]) => void;
   onClassMappings?: (mappings: ClassMapping[]) => void;
+  onTeacherAssignments?: (assignments: TeacherAssignment[]) => void;
   onStudents?: (students: StudentRecord[]) => void;
   onMarks?: (marks: GradeMark[]) => void;
   onModerations?: (moderations: ModerationSubmission[]) => void;
@@ -132,15 +138,52 @@ function toDirectoryUserPayload(user: UserAccount): Record<string, unknown> {
   });
 }
 
+function toSchoolConfigPayload(config: SchoolAcademicConfig): Record<string, unknown> {
+  return stripUndefined({
+    schoolId: config.schoolId,
+    enabledCurricula: config.enabledCurricula.slice(0, 2),
+    gradeLevels: config.gradeLevels.slice(0, 30).map((g) => ({
+      id: ensureValidDocId(g.id),
+      curriculum: g.curriculum,
+      track: g.track,
+      name: g.name.slice(0, 40),
+    })),
+    classes: config.classes.slice(0, 40).map((c) => c.slice(0, 40)),
+    subjects: config.subjects.slice(0, 80).map((s) => ({
+      id: ensureValidDocId(s.id),
+      curriculum: s.curriculum,
+      track: s.track,
+      name: s.name.slice(0, 100),
+    })),
+    updatedAt: serverTimestamp(),
+  });
+}
+
 function toClassMappingPayload(mapping: ClassMapping): Record<string, unknown> {
   return stripUndefined({
     id: ensureValidDocId(mapping.id),
     schoolId: mapping.schoolId,
     track: mapping.track,
+    curriculum: mapping.curriculum,
     gradeLevel: mapping.gradeLevel.slice(0, 30),
     className: mapping.className.slice(0, 50),
     classTeacherId: mapping.classTeacherId ? ensureValidDocId(mapping.classTeacherId) : undefined,
     subjects: mapping.subjects.slice(0, 25).map((s) => s.slice(0, 100)),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+function toTeacherAssignmentPayload(assignment: TeacherAssignment): Record<string, unknown> {
+  return stripUndefined({
+    id: ensureValidDocId(assignment.id),
+    teacherId: ensureValidDocId(assignment.teacherId),
+    teacherName: assignment.teacherName.slice(0, 150),
+    schoolId: assignment.schoolId,
+    track: assignment.track,
+    gradeLevel: assignment.gradeLevel.slice(0, 30),
+    className: assignment.className.slice(0, 50),
+    subject: assignment.subject.slice(0, 100),
+    isHod: assignment.isHod ?? false,
     updatedAt: serverTimestamp(),
   });
 }
@@ -328,12 +371,30 @@ export async function pushWorkspaceState(ownerUid: string, state: AppDatabaseSta
     });
   }
 
+  for (const config of state.schoolConfigs ?? []) {
+    const id = String(config.schoolId);
+    ops.push({
+      path: `${wsPath}/schoolConfigs/${id}`,
+      docRef: doc(db, 'workspaces', ownerUid, 'schoolConfigs', id),
+      data: toSchoolConfigPayload(config),
+    });
+  }
+
   for (const mapping of state.classMappings) {
     const id = ensureValidDocId(mapping.id);
     ops.push({
       path: `${wsPath}/classMappings/${id}`,
       docRef: doc(db, 'workspaces', ownerUid, 'classMappings', id),
       data: toClassMappingPayload(mapping),
+    });
+  }
+
+  for (const assignment of state.teacherAssignments ?? []) {
+    const id = ensureValidDocId(assignment.id);
+    ops.push({
+      path: `${wsPath}/teacherAssignments/${id}`,
+      docRef: doc(db, 'workspaces', ownerUid, 'teacherAssignments', id),
+      data: toTeacherAssignmentPayload(assignment),
     });
   }
 
@@ -502,6 +563,44 @@ export function subscribeWorkspace(
 
   unsubscribers.push(
     onSnapshot(
+      query(collection(db, 'workspaces', ownerUid, 'schoolConfigs'), limit(100)),
+      (snap) => {
+        if (snap.empty) return;
+        const configs: SchoolAcademicConfig[] = snap.docs.map((d) => {
+          const x = d.data();
+          return {
+            schoolId: Number(x.schoolId),
+            enabledCurricula: Array.isArray(x.enabledCurricula)
+              ? (x.enabledCurricula.map(String).filter((c) => c === 'OBC' || c === 'CBC') as SchoolAcademicConfig['enabledCurricula'])
+              : ['CBC'],
+            gradeLevels: Array.isArray(x.gradeLevels)
+              ? (x.gradeLevels as SchoolGradeLevelConfig[]).map((g) => ({
+                  id: String(g.id),
+                  curriculum: g.curriculum === 'OBC' ? 'OBC' : 'CBC',
+                  track: g.track === 'primary' ? 'primary' : 'secondary',
+                  name: String(g.name),
+                }))
+              : [],
+            classes: Array.isArray(x.classes) ? x.classes.map(String) : [],
+            subjects: Array.isArray(x.subjects)
+              ? (x.subjects as SchoolSubjectConfig[]).map((s) => ({
+                  id: String(s.id),
+                  curriculum: s.curriculum === 'OBC' ? 'OBC' : 'CBC',
+                  track: s.track === 'primary' ? 'primary' : 'secondary',
+                  name: String(s.name),
+                }))
+              : [],
+            updatedAt: toIsoString(x.updatedAt),
+          };
+        });
+        callbacks.onSchoolConfigs?.(configs);
+      },
+      (err) => onError(err, `${wsPath}/schoolConfigs`)
+    )
+  );
+
+  unsubscribers.push(
+    onSnapshot(
       query(collection(db, 'workspaces', ownerUid, 'classMappings'), limit(150)),
       (snap) => {
         if (snap.empty) return;
@@ -511,6 +610,7 @@ export function subscribeWorkspace(
             id: String(x.id),
             schoolId: Number(x.schoolId),
             track: x.track as ClassMapping['track'],
+            curriculum: x.curriculum === 'OBC' || x.curriculum === 'CBC' ? x.curriculum : undefined,
             gradeLevel: String(x.gradeLevel),
             className: String(x.className),
             classTeacherId: typeof x.classTeacherId === 'string' ? x.classTeacherId : undefined,
@@ -520,6 +620,31 @@ export function subscribeWorkspace(
         callbacks.onClassMappings?.(mappings);
       },
       (err) => onError(err, `${wsPath}/classMappings`)
+    )
+  );
+
+  unsubscribers.push(
+    onSnapshot(
+      query(collection(db, 'workspaces', ownerUid, 'teacherAssignments'), limit(300)),
+      (snap) => {
+        if (snap.empty) return;
+        const assignments: TeacherAssignment[] = snap.docs.map((d) => {
+          const x = d.data();
+          return {
+            id: String(x.id),
+            teacherId: String(x.teacherId),
+            teacherName: String(x.teacherName),
+            schoolId: Number(x.schoolId),
+            track: x.track as TeacherAssignment['track'],
+            gradeLevel: String(x.gradeLevel),
+            className: String(x.className),
+            subject: String(x.subject),
+            isHod: typeof x.isHod === 'boolean' ? x.isHod : undefined,
+          };
+        });
+        callbacks.onTeacherAssignments?.(assignments);
+      },
+      (err) => onError(err, `${wsPath}/teacherAssignments`)
     )
   );
 
@@ -733,6 +858,16 @@ export async function removeDirectoryUser(ownerUid: string, userId: string): Pro
   }
 }
 
+export async function syncSchoolConfig(ownerUid: string, config: SchoolAcademicConfig): Promise<void> {
+  const id = String(config.schoolId);
+  const path = `workspaces/${ownerUid}/schoolConfigs/${id}`;
+  try {
+    await setDoc(doc(db, 'workspaces', ownerUid, 'schoolConfigs', id), toSchoolConfigPayload(config));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
 export async function syncClassMapping(ownerUid: string, mapping: ClassMapping): Promise<void> {
   const id = ensureValidDocId(mapping.id);
   const path = `workspaces/${ownerUid}/classMappings/${id}`;
@@ -750,6 +885,54 @@ export async function removeClassMapping(ownerUid: string, mappingId: string): P
     await deleteDoc(doc(db, 'workspaces', ownerUid, 'classMappings', id));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function syncTeacherAssignmentsBatch(
+  ownerUid: string,
+  assignments: TeacherAssignment[]
+): Promise<void> {
+  if (assignments.length === 0) return;
+  const ops: BatchWriteOp[] = assignments.map((assignment) => {
+    const id = ensureValidDocId(assignment.id);
+    return {
+      path: `workspaces/${ownerUid}/teacherAssignments/${id}`,
+      docRef: doc(db, 'workspaces', ownerUid, 'teacherAssignments', id),
+      data: toTeacherAssignmentPayload(assignment),
+    };
+  });
+  await commitInChunks(ops);
+}
+
+export async function removeTeacherAssignment(
+  ownerUid: string,
+  assignmentId: string
+): Promise<void> {
+  const id = ensureValidDocId(assignmentId);
+  const path = `workspaces/${ownerUid}/teacherAssignments/${id}`;
+  try {
+    await deleteDoc(doc(db, 'workspaces', ownerUid, 'teacherAssignments', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function removeTeacherAssignmentsBatch(
+  ownerUid: string,
+  assignmentIds: string[]
+): Promise<void> {
+  if (assignmentIds.length === 0) return;
+  try {
+    for (let i = 0; i < assignmentIds.length; i += 350) {
+      const slice = assignmentIds.slice(i, i + 350);
+      const batch = writeBatch(db);
+      for (const aid of slice) {
+        batch.delete(doc(db, 'workspaces', ownerUid, 'teacherAssignments', ensureValidDocId(aid)));
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `workspaces/${ownerUid}/teacherAssignments`);
   }
 }
 
@@ -857,7 +1040,9 @@ export async function resetCloudWorkspaceToDefaults(
   const collectionsToClear = [
     'directory',
     'schools',
+    'schoolConfigs',
     'classMappings',
+    'teacherAssignments',
     'students',
     'marks',
     'moderations',

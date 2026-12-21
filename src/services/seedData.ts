@@ -37,6 +37,7 @@ export function createSeedDatabase(): AppDatabaseState {
         active: true,
       },
     ],
+    schoolConfigs: [],
     classMappings: [],
     teacherAssignments: [],
     students: [],

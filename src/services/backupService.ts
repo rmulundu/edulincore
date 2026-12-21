@@ -32,6 +32,7 @@ export function createBackupSnapshot(
           ...state,
           schools: state.schools.filter((s) => s.id === options.schoolId),
           users: state.users.filter((u) => u.schoolId === options.schoolId),
+          schoolConfigs: (state.schoolConfigs ?? []).filter((c) => c.schoolId === options.schoolId),
           classMappings: state.classMappings.filter((c) => c.schoolId === options.schoolId),
           teacherAssignments: state.teacherAssignments.filter((t) => t.schoolId === options.schoolId),
           students: state.students.filter((st) => st.schoolId === options.schoolId),

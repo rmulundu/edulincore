@@ -16,6 +16,7 @@ import {
   EyeOff,
   GraduationCap,
   ClipboardList,
+  UserCheck,
 } from 'lucide-react';
 import { AppShell, type NavItem } from '../components/AppShell';
 import { AccountEditModal } from '../components/AccountEditModal';
@@ -23,6 +24,7 @@ import { BackupRestorePanel } from '../components/BackupRestorePanel';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import {
   DashboardHeader,
+  EmptyState,
   ProgressRow,
   SectionCard,
   SetupChecklistItem,
@@ -30,6 +32,8 @@ import {
 } from '../components/DashboardPrimitives';
 import { Pagination } from '../components/Pagination';
 import { PasswordStrengthMeter } from '../components/PasswordStrengthMeter';
+import { SchoolSetupPanel } from '../components/SchoolSetupPanel';
+import { TeacherAssignmentsPanel } from '../components/TeacherAssignmentsPanel';
 import { useAppDatabase } from '../hooks/useAppDatabase';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import {
@@ -38,6 +42,7 @@ import {
   ROLE_DEFINITIONS,
 } from '../services/rbacService';
 import type { EducationTrack, StudentRecord, UserAccount, UserRole } from '../types';
+import { buildAssignmentSlotKey } from '../utils/curriculumPresets';
 import { parseCsvText, triggerFileDownload } from '../utils/csv';
 import {
   generateSalt,
@@ -48,18 +53,19 @@ import {
 
 const NAV_ITEMS: NavItem[] = [
   { id: 'dashboard', label: 'Dashboard', shortLabel: 'Dashboard', icon: Home },
+  { id: 'mapping', label: 'School Setup', shortLabel: 'Setup', icon: Layers, group: 'SCHOOL SETUP' },
+  { id: 'sync', label: 'Local Sync Diagnostics', shortLabel: 'Sync', icon: RefreshCw, group: 'SCHOOL SETUP' },
+  { id: 'users', label: 'Provision Staff & Users', shortLabel: 'Staff', icon: Users, group: 'TEACHERS' },
+  { id: 'assignments', label: 'Teacher Assignments', shortLabel: 'Assign', icon: UserCheck, group: 'TEACHERS' },
   { id: 'enroll', label: 'Enroll New Student', shortLabel: 'Enroll', icon: UserPlus, group: 'STUDENTS' },
   { id: 'csv', label: 'Manage & Bulk CSV', shortLabel: 'Students', icon: UploadCloud, group: 'STUDENTS' },
-  { id: 'users', label: 'Provision Staff & Users', shortLabel: 'Teachers', icon: Users, group: 'TEACHERS' },
-  { id: 'mapping', label: 'Classes & Subjects', shortLabel: 'Setup', icon: Layers, group: 'SCHOOL SETUP' },
-  { id: 'sync', label: 'Local Sync Diagnostics', shortLabel: 'Sync', icon: RefreshCw, group: 'SCHOOL SETUP' },
   { id: 'backup', label: 'School Backups', shortLabel: 'Backups', icon: Database, group: 'EXAMS & REPORTS' },
 ];
 
 const SAMPLE_CSV = `student_number,full_name,gender,track,grade_level,class_name
-MBS-2026-088,Mulenga Kaluba,Female,primary,GRADE 7,BLUE
-MBS-2026-089,Chisomo Phiri,Male,primary,GRADE 7,BLUE
-MBS-2026-240,Luyando Banda,Female,secondary,GRADE 10,10 GREEN`;
+MBS-2026-088,Mulenga Kaluba,Female,secondary,FORM 1,BLUE
+MBS-2026-089,Chisomo Phiri,Male,secondary,FORM 1,GREEN
+MBS-2026-240,Luyando Banda,Female,secondary,GRADE 12,A`;
 
 export default function SchoolItPortal() {
   const {
@@ -68,8 +74,11 @@ export default function SchoolItPortal() {
     pendingSyncCount,
     upsertUser,
     deleteUser,
+    upsertSchoolConfig,
     upsertClassMapping,
     deleteClassMapping,
+    saveTeacherAssignments,
+    deleteTeacherAssignment,
     bulkAddStudents,
     deleteStudent,
     syncPendingMarks,
@@ -90,21 +99,19 @@ export default function SchoolItPortal() {
   const debouncedStudentSearch = useDebouncedValue(studentSearch, 180);
 
   const [confirmDeleteStudent, setConfirmDeleteStudent] = useState<StudentRecord | null>(null);
-  const [confirmDeleteClass, setConfirmDeleteClass] = useState<{ id: string; label: string } | null>(null);
   const [confirmCsvImportOpen, setConfirmCsvImportOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<UserAccount | null>(null);
   const [pendingDeleteUser, setPendingDeleteUser] = useState<UserAccount | null>(null);
 
-  // New Student Admission form state
+  // New Student Admission form state (scoped strictly to configured Grade + Class offerings)
   const [stuNumber, setStuNumber] = useState('');
   const [stuFullName, setStuFullName] = useState('');
   const [stuGender, setStuGender] = useState<'Male' | 'Female' | ''>('');
   const [stuDob, setStuDob] = useState('');
-  const [stuTrack, setStuTrack] = useState<EducationTrack>('primary');
-  const [stuGrade, setStuGrade] = useState('GRADE 7');
-  const [stuClass, setStuClass] = useState('BLUE');
+  const [stuSelectedGrade, setStuSelectedGrade] = useState('');
+  const [stuSelectedClassId, setStuSelectedClassId] = useState('');
 
-  // Provision User state
+  // Provision User state (teachers are registered generally first; classes/subjects assigned separately)
   const [newStaffName, setNewStaffName] = useState('');
   const [newStaffEmail, setNewStaffEmail] = useState('');
   const [newStaffPhone, setNewStaffPhone] = useState('');
@@ -116,11 +123,10 @@ export default function SchoolItPortal() {
   const [savingStaff, setSavingStaff] = useState(false);
 
   const [csvText, setCsvText] = useState(SAMPLE_CSV);
-  const [newGradeLevel, setNewGradeLevel] = useState('GRADE 8');
-  const [newClassName, setNewClassName] = useState('8A');
-  const [newClassTrack, setNewClassTrack] = useState<EducationTrack>('secondary');
-  const [newClassSubjects, setNewClassSubjects] = useState(
-    'MATHEMATICS, ENGLISH LANGUAGE, INTEGRATED SCIENCE, SOCIAL STUDIES'
+
+  const schoolConfig = useMemo(
+    () => (db.schoolConfigs ?? []).find((c) => c.schoolId === schoolId),
+    [db.schoolConfigs, schoolId]
   );
 
   const schoolUsers = useMemo(() => {
@@ -132,10 +138,56 @@ export default function SchoolItPortal() {
     });
   }, [db.users, schoolId, debouncedUserSearch]);
 
+  const schoolTeachers = useMemo(
+    () => db.users.filter((u) => u.schoolId === schoolId && u.role === 'teacher' && u.active),
+    [db.users, schoolId]
+  );
+
+  const schoolAssignments = useMemo(
+    () => db.teacherAssignments.filter((a) => a.schoolId === schoolId),
+    [db.teacherAssignments, schoolId]
+  );
+
+  const assignmentHolderBySlot = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const a of schoolAssignments) {
+      map.set(buildAssignmentSlotKey(a), a.teacherName);
+    }
+    return map;
+  }, [schoolAssignments]);
+
   const schoolClasses = useMemo(
     () => db.classMappings.filter((c) => c.schoolId === schoolId),
     [db.classMappings, schoolId]
   );
+
+  // Distinct configured grades derived strictly from published ClassMappings
+  const configuredEnrollmentGrades = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const cls of schoolClasses) {
+      const key = cls.gradeLevel;
+      if (!seen.has(key)) {
+        seen.add(key);
+        list.push(key);
+      }
+    }
+    return list.sort();
+  }, [schoolClasses]);
+
+  const activeEnrollGrade = configuredEnrollmentGrades.includes(stuSelectedGrade)
+    ? stuSelectedGrade
+    : configuredEnrollmentGrades[0] ?? '';
+
+  const enrollClassesForGrade = useMemo(
+    () => schoolClasses.filter((c) => c.gradeLevel === activeEnrollGrade),
+    [schoolClasses, activeEnrollGrade]
+  );
+
+  const activeEnrollOffering =
+    enrollClassesForGrade.find((c) => c.id === stuSelectedClassId) ??
+    enrollClassesForGrade[0] ??
+    null;
 
   const schoolStudents = useMemo(() => {
     const q = debouncedStudentSearch.trim().toLowerCase();
@@ -156,15 +208,20 @@ export default function SchoolItPortal() {
   const csvAnalysis = useMemo(() => {
     const existingIds = new Set(db.students.map((s) => s.studentNumber.trim().toLowerCase()));
     const seenInCsv = new Set<string>();
+    const configuredKeys = new Set(
+      schoolClasses.map((c) => `${c.track}::${c.gradeLevel}::${c.className}`)
+    );
     const valid: StudentRecord[] = [];
     const errors: { line: number; reason: string }[] = [];
     let duplicateCount = 0;
+    let unconfiguredClassCount = 0;
 
     parsedCsv.rows.forEach((r, idx) => {
       const num = (r.student_number || '').trim();
       const name = (r.full_name || '').trim();
-      const grade = (r.grade_level || '').trim();
-      const cls = (r.class_name || '').trim();
+      const grade = (r.grade_level || '').trim().toUpperCase();
+      const cls = (r.class_name || '').trim().toUpperCase();
+      const track: EducationTrack = r.track?.toLowerCase() === 'secondary' ? 'secondary' : 'primary';
       if (!num || !name || !grade || !cls) {
         errors.push({ line: idx + 2, reason: 'Missing required field (student_number, full_name, grade_level, or class_name)' });
         return;
@@ -174,6 +231,14 @@ export default function SchoolItPortal() {
         duplicateCount += 1;
         return;
       }
+      if (schoolClasses.length > 0 && !configuredKeys.has(`${track}::${grade}::${cls}`)) {
+        unconfiguredClassCount += 1;
+        errors.push({
+          line: idx + 2,
+          reason: `${grade} ${cls} (${track}) is not configured in School Setup yet.`,
+        });
+        return;
+      }
       seenInCsv.add(key);
       valid.push({
         id: `stu_csv_${Date.now()}_${idx}`,
@@ -181,9 +246,9 @@ export default function SchoolItPortal() {
         fullName: name,
         gender: r.gender?.toLowerCase().startsWith('f') ? 'Female' : 'Male',
         schoolId,
-        track: r.track?.toLowerCase() === 'secondary' ? 'secondary' : 'primary',
-        gradeLevel: grade.toUpperCase(),
-        className: cls.toUpperCase(),
+        track,
+        gradeLevel: grade,
+        className: cls,
         attendanceRate: 95,
         daysPresent: 57,
         daysTotal: 60,
@@ -193,8 +258,8 @@ export default function SchoolItPortal() {
       });
     });
 
-    return { valid, errors, duplicateCount };
-  }, [parsedCsv.rows, db.students, schoolId]);
+    return { valid, errors, duplicateCount, unconfiguredClassCount };
+  }, [parsedCsv.rows, db.students, schoolId, schoolClasses]);
 
   const generateNextStudentNumber = () => {
     const existingNums = new Set(db.students.map((s) => s.studentNumber.trim().toLowerCase()));
@@ -209,8 +274,12 @@ export default function SchoolItPortal() {
 
   const handleSingleEnroll = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!stuFullName.trim() || !stuGender || !stuGrade.trim() || !stuClass.trim()) {
-      notify('Please fill in learner full name, gender, grade, and class.', 'warning');
+    if (!activeEnrollOffering) {
+      notify('Configure at least one Grade + Class offering in School Setup first.', 'warning');
+      return;
+    }
+    if (!stuFullName.trim() || !stuGender) {
+      notify('Please fill in learner full name and gender.', 'warning');
       return;
     }
     const finalNum = (stuNumber.trim() || generateNextStudentNumber()).toUpperCase();
@@ -224,9 +293,9 @@ export default function SchoolItPortal() {
       fullName: stuFullName.trim(),
       gender: stuGender,
       schoolId,
-      track: stuTrack,
-      gradeLevel: stuGrade.trim().toUpperCase(),
-      className: stuClass.trim().toUpperCase(),
+      track: activeEnrollOffering.track,
+      gradeLevel: activeEnrollOffering.gradeLevel,
+      className: activeEnrollOffering.className,
       attendanceRate: 100,
       daysPresent: 60,
       daysTotal: 60,
@@ -280,7 +349,7 @@ export default function SchoolItPortal() {
         schoolId,
         district: school.district,
         province: school.province,
-        levelFocus: newStaffTrack,
+        levelFocus: newStaffRole === 'teacher' ? undefined : newStaffTrack,
         mustChangePassword: newStaffPassword ? staffMustChange : false,
         active: true,
       };
@@ -306,36 +375,6 @@ export default function SchoolItPortal() {
       return;
     }
     setConfirmCsvImportOpen(true);
-  };
-
-  const handleSaveClassMapping = (e: React.FormEvent) => {
-    e.preventDefault();
-    const subjects = newClassSubjects
-      .split(',')
-      .map((s) => s.trim().toUpperCase())
-      .filter(Boolean);
-    const grade = newGradeLevel.trim().toUpperCase();
-    const clsName = newClassName.trim().toUpperCase();
-    if (!grade || !clsName || subjects.length === 0) {
-      notify('Enter grade level, class name, and at least one subject.', 'warning');
-      return;
-    }
-    const duplicateClass = schoolClasses.some(
-      (c) => c.track === newClassTrack && c.gradeLevel === grade && c.className === clsName
-    );
-    if (duplicateClass) {
-      notify(`Class ${grade} ${clsName} already exists for ${newClassTrack}.`, 'warning');
-      return;
-    }
-    upsertClassMapping({
-      id: `cls_${Date.now()}`,
-      schoolId,
-      track: newClassTrack,
-      gradeLevel: grade,
-      className: clsName,
-      subjects,
-    });
-    setNewClassName('');
   };
 
   const pageSize = 6;
@@ -370,8 +409,8 @@ export default function SchoolItPortal() {
         const stepsDone =
           (schoolClasses.length > 0 ? 1 : 0) +
           (teacherCount > 0 ? 1 : 0) +
-          (allSchoolStudents.length > 0 ? 1 : 0) +
-          (school?.gradeSetupDone ? 1 : 0);
+          (schoolAssignments.length > 0 ? 1 : 0) +
+          (allSchoolStudents.length > 0 ? 1 : 0);
 
         return (
           <div className="space-y-6">
@@ -379,24 +418,24 @@ export default function SchoolItPortal() {
               scopeLabel={isHeadteacher ? 'School Executive Tier' : 'School IT Operations Tier'}
               metaText={
                 school
-                  ? `${school.code} · ${db.calendar.currentTerm} ${db.calendar.academicYear}`
+                  ? `${school.code} · ${schoolConfig?.enabledCurricula.join(' + ') ?? 'Curriculum'} · ${db.calendar.currentTerm} ${db.calendar.academicYear}`
                   : `${db.calendar.currentTerm} ${db.calendar.academicYear}`
               }
               title={isHeadteacher ? 'Headteacher Dashboard' : 'School IT Dashboard'}
               subtitle={
                 isHeadteacher
-                  ? 'Oversee school staff, learner enrollments, configured classes, and examination readiness.'
-                  : 'Configure classes and subjects, onboard staff and learners via CSV, monitor sync status, and manage backups.'
+                  ? 'Oversee school staff, teacher assignments, learner enrollments, and examination readiness.'
+                  : 'Set up curriculum, grade levels, classes, and subjects independently, assign teachers, and enroll learners.'
               }
               actions={
                 <>
                   <button
                     type="button"
-                    onClick={() => setActiveTab('users')}
+                    onClick={() => setActiveTab('assignments')}
                     className="min-h-[40px] px-4 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                   >
-                    <Users className="w-4 h-4" />
-                    Add Staff / User
+                    <UserCheck className="w-4 h-4" />
+                    Assign Teachers
                   </button>
                   <button
                     type="button"
@@ -412,12 +451,19 @@ export default function SchoolItPortal() {
 
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
               <StatTile
-                label="School Accounts"
-                value={allSchoolUsers.length}
-                icon={Users}
+                label="Class Offerings"
+                value={schoolClasses.length}
+                icon={Layers}
                 tone="primary"
-                actionLabel="Manage directory"
-                onClick={() => setActiveTab('users')}
+                actionLabel="School setup"
+                onClick={() => setActiveTab('mapping')}
+              />
+              <StatTile
+                label="Teaching Assignments"
+                value={schoolAssignments.length}
+                icon={UserCheck}
+                actionLabel="Assign teachers"
+                onClick={() => setActiveTab('assignments')}
               />
               <StatTile
                 label="Enrolled Students"
@@ -425,13 +471,6 @@ export default function SchoolItPortal() {
                 icon={GraduationCap}
                 actionLabel="Open registry"
                 onClick={() => setActiveTab('csv')}
-              />
-              <StatTile
-                label="Configured Classes"
-                value={schoolClasses.length}
-                icon={Layers}
-                actionLabel="Classes & subjects"
-                onClick={() => setActiveTab('mapping')}
               />
               <StatTile
                 label="Recorded Marks"
@@ -454,35 +493,35 @@ export default function SchoolItPortal() {
                 <div className="divide-y divide-slate-100 dark:divide-slate-800">
                   <SetupChecklistItem
                     stepNumber={1}
-                    title="Configure classes & subjects"
-                    description="Create Primary (Grades 1–7) or Secondary (Forms 1–6 / Grades 10–12) classes."
+                    title="Configure curriculum, grades, classes & subjects"
+                    description="Choose OBC or CBC, set up grades, streams, and subjects independently, then map them into class offerings."
                     done={schoolClasses.length > 0}
-                    actionLabel="Set Up Classes"
+                    actionLabel="Open School Setup"
                     onAction={() => setActiveTab('mapping')}
                   />
                   <SetupChecklistItem
                     stepNumber={2}
-                    title="Add teachers & school staff"
-                    description="Provision accounts for teachers, students, and parents within this school."
+                    title="Register teachers & school staff"
+                    description="Add teachers generally with their name, email, and phone number."
                     done={teacherCount > 0}
                     actionLabel="Add Teachers"
                     onAction={() => setActiveTab('users')}
                   />
                   <SetupChecklistItem
                     stepNumber={3}
-                    title="Enroll learners"
-                    description="Register students individually or import an entire roster via CSV."
-                    done={allSchoolStudents.length > 0}
-                    actionLabel="Enroll Students"
-                    onAction={() => setActiveTab('enroll')}
+                    title="Assign teachers to classes & subjects"
+                    description="Map each teacher to the exact Grade + Class + Subject slots they teach so marks entry stays conflict-free."
+                    done={schoolAssignments.length > 0}
+                    actionLabel="Assign Teachers"
+                    onAction={() => setActiveTab('assignments')}
                   />
                   <SetupChecklistItem
                     stepNumber={4}
-                    title="Verify grading & sync readiness"
-                    description="Confirm ECZ grade-scale configuration and check offline queue health."
-                    done={Boolean(school?.gradeSetupDone)}
-                    actionLabel="Open Sync"
-                    onAction={() => setActiveTab('sync')}
+                    title="Enroll learners into configured classes"
+                    description="Place students into configured Grade + Class offerings where their subjects are already ready."
+                    done={allSchoolStudents.length > 0}
+                    actionLabel="Enroll Students"
+                    onAction={() => setActiveTab('enroll')}
                   />
                 </div>
               </SectionCard>
@@ -584,122 +623,152 @@ export default function SchoolItPortal() {
               New Student Admission Form
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Register learner credentials seamlessly into the school database system.
+              Place learners into a configured Grade + Class offering. Their subjects load automatically from School Setup.
             </p>
           </div>
 
-          <form onSubmit={handleSingleEnroll} className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <label className="sm:col-span-2 block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                Full Name (Surname, Other Names)
-                <input
-                  type="text"
-                  required
-                  value={stuFullName}
-                  onChange={(e) => setStuFullName(e.target.value)}
-                  className="mt-1.5 w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
-                />
-              </label>
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                Admission / Student ID
-                <input
-                  type="text"
-                  value={stuNumber}
-                  onChange={(e) => setStuNumber(e.target.value)}
-                  className="mt-1.5 w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-mono-num"
-                />
-              </label>
-            </div>
+          {schoolClasses.length === 0 ? (
+            <EmptyState
+              icon={Layers}
+              title="Set up classes and subjects first"
+              description="Configure your school's grade levels, class streams, subjects, and class offerings before enrolling students."
+              actionLabel="Open School Setup"
+              onAction={() => setActiveTab('mapping')}
+            />
+          ) : (
+            <form onSubmit={handleSingleEnroll} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <label className="sm:col-span-2 block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                  Full Name (Surname, Other Names)
+                  <input
+                    type="text"
+                    required
+                    value={stuFullName}
+                    onChange={(e) => setStuFullName(e.target.value)}
+                    className="mt-1.5 w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+                  />
+                </label>
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                  Admission / Student ID
+                  <input
+                    type="text"
+                    value={stuNumber}
+                    onChange={(e) => setStuNumber(e.target.value)}
+                    placeholder="Auto-generated if blank"
+                    className="mt-1.5 w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-mono-num"
+                  />
+                </label>
+              </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                Gender
-                <select
-                  required
-                  value={stuGender}
-                  onChange={(e) => setStuGender(e.target.value as 'Male' | 'Female' | '')}
-                  className="mt-1.5 w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
-                >
-                  <option value="">SELECT GENDER</option>
-                  <option value="Male">Male</option>
-                  <option value="Female">Female</option>
-                </select>
-              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                  Gender
+                  <select
+                    required
+                    value={stuGender}
+                    onChange={(e) => setStuGender(e.target.value as 'Male' | 'Female' | '')}
+                    className="mt-1.5 w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+                  >
+                    <option value="">SELECT GENDER</option>
+                    <option value="Male">Male</option>
+                    <option value="Female">Female</option>
+                  </select>
+                </label>
 
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                D.O.B
-                <input
-                  type="date"
-                  value={stuDob}
-                  onChange={(e) => setStuDob(e.target.value)}
-                  className="mt-1.5 w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-mono-num"
-                />
-              </label>
-            </div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                  D.O.B
+                  <input
+                    type="date"
+                    value={stuDob}
+                    onChange={(e) => setStuDob(e.target.value)}
+                    className="mt-1.5 w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-mono-num"
+                  />
+                </label>
+              </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                Track
-                <select
-                  value={stuTrack}
-                  onChange={(e) => setStuTrack(e.target.value as EducationTrack)}
-                  className="mt-1.5 w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
-                >
-                  <option value="primary">Primary (CBC G1–6 · OBC G1–7)</option>
-                  <option value="secondary">Secondary (CBC Forms 1–6 · OBC G10–12)</option>
-                </select>
-              </label>
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                Grade / Form
-                <input
-                  type="text"
-                  required
-                  list={stuTrack === 'primary' ? 'zm-primary-grades' : 'zm-secondary-grades'}
-                  value={stuGrade}
-                  onChange={(e) => setStuGrade(e.target.value)}
-                  placeholder={stuTrack === 'primary' ? 'e.g. Grade 6 or Grade 7' : 'e.g. Form 1 or Grade 11'}
-                  className="mt-1.5 w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
-                />
-                <datalist id="zm-primary-grades">
-                  <option value="Grade 1" />
-                  <option value="Grade 2" />
-                  <option value="Grade 3" />
-                  <option value="Grade 4" />
-                  <option value="Grade 5" />
-                  <option value="Grade 6" />
-                  <option value="Grade 7" />
-                </datalist>
-                <datalist id="zm-secondary-grades">
-                  <option value="Form 1" />
-                  <option value="Form 2" />
-                  <option value="Form 3" />
-                  <option value="Form 4" />
-                  <option value="Form 5" />
-                  <option value="Form 6" />
-                  <option value="Grade 10" />
-                  <option value="Grade 11" />
-                  <option value="Grade 12" />
-                </datalist>
-              </label>
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                Class
-                <input
-                  type="text"
-                  required
-                  value={stuClass}
-                  onChange={(e) => setStuClass(e.target.value)}
-                  className="mt-1.5 w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
-                />
-              </label>
-            </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                  Grade / Form Level
+                  <select
+                    value={activeEnrollGrade}
+                    onChange={(e) => {
+                      setStuSelectedGrade(e.target.value);
+                      setStuSelectedClassId('');
+                    }}
+                    className="mt-1.5 w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-semibold"
+                  >
+                    {configuredEnrollmentGrades.map((grade) => (
+                      <option key={grade} value={grade}>
+                        {grade}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                  Class / Stream
+                  <select
+                    value={activeEnrollOffering?.id ?? ''}
+                    onChange={(e) => setStuSelectedClassId(e.target.value)}
+                    className="mt-1.5 w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-semibold"
+                  >
+                    {enrollClassesForGrade.map((cls) => (
+                      <option key={cls.id} value={cls.id}>
+                        {cls.className} ({cls.curriculum ? `${cls.curriculum} · ` : ''}{cls.track})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
 
-            <button
-              type="submit"
-              className="w-full min-h-[46px] rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition-colors"
-            >
-              Enroll Student
-            </button>
-          </form>
+              {activeEnrollOffering && (
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-4 space-y-2.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-bold text-slate-900 dark:text-white">
+                      Subjects taught in {activeEnrollOffering.gradeLevel} {activeEnrollOffering.className}
+                    </p>
+                    <span className="text-[11px] text-slate-500 capitalize">
+                      {activeEnrollOffering.curriculum ? `${activeEnrollOffering.curriculum} · ` : ''}
+                      {activeEnrollOffering.track} · {activeEnrollOffering.subjects.length} subject(s)
+                    </span>
+                  </div>
+                  <div className="divide-y divide-slate-200/70 dark:divide-slate-700/70">
+                    {activeEnrollOffering.subjects.map((subj) => {
+                      const assignedTeacher = assignmentHolderBySlot.get(
+                        buildAssignmentSlotKey({
+                          schoolId,
+                          track: activeEnrollOffering.track,
+                          gradeLevel: activeEnrollOffering.gradeLevel,
+                          className: activeEnrollOffering.className,
+                          subject: subj,
+                        })
+                      );
+                      return (
+                        <div key={subj} className="py-1.5 flex items-center justify-between gap-2">
+                          <span className="font-medium text-slate-800 dark:text-slate-200">{subj}</span>
+                          <span
+                            className={`text-[11px] font-semibold ${
+                              assignedTeacher
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : 'text-slate-400'
+                            }`}
+                          >
+                            {assignedTeacher ?? 'Teacher unassigned'}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                className="w-full min-h-[46px] rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition-colors"
+              >
+                Enroll Student
+              </button>
+            </form>
+          )}
         </div>
       )}
 
@@ -746,8 +815,8 @@ export default function SchoolItPortal() {
                 className="mt-1 w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
               />
             </label>
-            <div className="grid grid-cols-2 gap-2.5 text-xs">
-              <label className="block font-semibold text-slate-700 dark:text-slate-300">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+              <label className={`block font-semibold text-slate-700 dark:text-slate-300 ${newStaffRole === 'teacher' ? 'sm:col-span-2' : ''}`}>
                 Role
                 <select
                   value={newStaffRole}
@@ -761,18 +830,25 @@ export default function SchoolItPortal() {
                   ))}
                 </select>
               </label>
-              <label className="block font-semibold text-slate-700 dark:text-slate-300">
-                Track
-                <select
-                  value={newStaffTrack}
-                  onChange={(e) => setNewStaffTrack(e.target.value as EducationTrack)}
-                  className="mt-1 w-full min-h-[40px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-                >
-                  <option value="primary">Primary</option>
-                  <option value="secondary">Secondary</option>
-                </select>
-              </label>
+              {newStaffRole !== 'teacher' && (
+                <label className="block font-semibold text-slate-700 dark:text-slate-300">
+                  Track
+                  <select
+                    value={newStaffTrack}
+                    onChange={(e) => setNewStaffTrack(e.target.value as EducationTrack)}
+                    className="mt-1 w-full min-h-[40px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                  >
+                    <option value="primary">Primary</option>
+                    <option value="secondary">Secondary</option>
+                  </select>
+                </label>
+              )}
             </div>
+            {newStaffRole === 'teacher' && (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Register the teacher generally here with contact details. Assign their exact classes and subjects under Teacher Assignments.
+              </p>
+            )}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <span className="font-semibold text-slate-700 dark:text-slate-300">
@@ -1043,125 +1119,31 @@ export default function SchoolItPortal() {
         </div>
       )}
 
-      {activeTab === 'mapping' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <form
-            onSubmit={handleSaveClassMapping}
-            className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3.5"
-          >
-            <h2 className="text-base font-bold">Configure Class & Subject Mapping</h2>
-            <div className="grid grid-cols-2 gap-2.5 text-xs">
-              <label className="block font-semibold">
-                Track
-                <select
-                  value={newClassTrack}
-                  onChange={(e) => setNewClassTrack(e.target.value as EducationTrack)}
-                  className="mt-1 w-full min-h-[40px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-                >
-                  <option value="primary">Primary (CBC G1–6 · OBC G1–7)</option>
-                  <option value="secondary">Secondary (CBC Forms 1–6 · OBC G10–12)</option>
-                </select>
-              </label>
-              <label className="block font-semibold">
-                Grade / Form Level
-                <input
-                  type="text"
-                  required
-                  list={newClassTrack === 'primary' ? 'zm-map-primary-grades' : 'zm-map-secondary-grades'}
-                  value={newGradeLevel}
-                  onChange={(e) => setNewGradeLevel(e.target.value)}
-                  placeholder={newClassTrack === 'primary' ? 'e.g. Grade 6 or Grade 7' : 'e.g. Form 1 or Grade 11'}
-                  className="mt-1 w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-                />
-                <datalist id="zm-map-primary-grades">
-                  <option value="Grade 1" />
-                  <option value="Grade 2" />
-                  <option value="Grade 3" />
-                  <option value="Grade 4" />
-                  <option value="Grade 5" />
-                  <option value="Grade 6" />
-                  <option value="Grade 7" />
-                </datalist>
-                <datalist id="zm-map-secondary-grades">
-                  <option value="Form 1" />
-                  <option value="Form 2" />
-                  <option value="Form 3" />
-                  <option value="Form 4" />
-                  <option value="Form 5" />
-                  <option value="Form 6" />
-                  <option value="Grade 10" />
-                  <option value="Grade 11" />
-                  <option value="Grade 12" />
-                </datalist>
-              </label>
-            </div>
-            <label className="block text-xs font-semibold">
-              Stream / Class Name
-              <input
-                type="text"
-                required
-                value={newClassName}
-                onChange={(e) => setNewClassName(e.target.value)}
-                placeholder="e.g. 8A or BLUE"
-                className="mt-1 w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-              />
-            </label>
-            <label className="block text-xs font-semibold">
-              Subjects (comma-separated)
-              <textarea
-                rows={3}
-                value={newClassSubjects}
-                onChange={(e) => setNewClassSubjects(e.target.value)}
-                className="mt-1 w-full p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
-              />
-            </label>
-            <button
-              type="submit"
-              className="w-full min-h-[42px] rounded-xl bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800"
-            >
-              Save Class Mapping
-            </button>
-          </form>
+      {activeTab === 'assignments' && (
+        <TeacherAssignmentsPanel
+          schoolId={schoolId}
+          teachers={schoolTeachers}
+          classMappings={schoolClasses}
+          assignments={schoolAssignments}
+          onSaveAssignments={saveTeacherAssignments}
+          onDeleteAssignment={deleteTeacherAssignment}
+          onGoToSetup={() => setActiveTab('mapping')}
+          onGoToUsers={() => setActiveTab('users')}
+          notify={notify}
+        />
+      )}
 
-          <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
-            <h2 className="text-base font-bold">Configured Classes ({schoolClasses.length})</h2>
-            <div className="space-y-3">
-              {schoolClasses.map((cls) => (
-                <div
-                  key={cls.id}
-                  className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-1.5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-sm font-bold">
-                      {cls.gradeLevel} · {cls.className}
-                    </p>
-                    <div className="flex items-center gap-2">
-                      <span className="text-[11px] font-semibold text-blue-700 dark:text-blue-400 uppercase">
-                        {cls.track}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setConfirmDeleteClass({
-                            id: cls.id,
-                            label: `${cls.gradeLevel} ${cls.className}`,
-                          })
-                        }
-                        aria-label={`Delete class ${cls.gradeLevel} ${cls.className}`}
-                        className="p-1.5 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                  <p className="text-xs text-slate-600 dark:text-slate-400">
-                    {cls.subjects.join(' · ')}
-                  </p>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
+      {activeTab === 'mapping' && (
+        <SchoolSetupPanel
+          school={school}
+          schoolId={schoolId}
+          config={schoolConfig}
+          classMappings={schoolClasses}
+          onSaveConfig={upsertSchoolConfig}
+          onSaveClassMapping={upsertClassMapping}
+          onDeleteClassMapping={deleteClassMapping}
+          notify={notify}
+        />
       )}
 
       {activeTab === 'sync' && (
@@ -1222,19 +1204,6 @@ export default function SchoolItPortal() {
           setConfirmDeleteStudent(null);
         }}
         onCancel={() => setConfirmDeleteStudent(null)}
-      />
-
-      <ConfirmDialog
-        open={confirmDeleteClass !== null}
-        title="Delete Class Mapping?"
-        description={`Are you sure you want to remove ${confirmDeleteClass?.label ?? ''} from the school class setup?`}
-        confirmLabel="Delete Class"
-        tone="danger"
-        onConfirm={() => {
-          if (confirmDeleteClass) deleteClassMapping(confirmDeleteClass.id);
-          setConfirmDeleteClass(null);
-        }}
-        onCancel={() => setConfirmDeleteClass(null)}
       />
 
       <ConfirmDialog

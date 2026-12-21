@@ -10,6 +10,7 @@ export type UserRole =
 
 export type SchoolLevel = 'Primary' | 'Secondary' | 'Combined';
 export type EducationTrack = 'primary' | 'secondary';
+export type CurriculumType = 'OBC' | 'CBC';
 
 export interface RoleDefinition {
   role: UserRole;
@@ -86,12 +87,36 @@ export interface School {
   teacherCount: number;
 }
 
+export interface SchoolGradeLevelConfig {
+  id: string;
+  curriculum: CurriculumType;
+  track: EducationTrack;
+  name: string; // e.g. 'FORM 1', 'GRADE 12'
+}
+
+export interface SchoolSubjectConfig {
+  id: string;
+  curriculum: CurriculumType;
+  track: EducationTrack;
+  name: string; // e.g. 'MATHEMATICS', 'ICT'
+}
+
+export interface SchoolAcademicConfig {
+  schoolId: number;
+  enabledCurricula: CurriculumType[];
+  gradeLevels: SchoolGradeLevelConfig[];
+  classes: string[]; // Independent stream/class names e.g. ['BLUE', 'RED', 'GREEN', 'A']
+  subjects: SchoolSubjectConfig[];
+  updatedAt: string;
+}
+
 export interface ClassMapping {
   id: string;
   schoolId: number;
   track: EducationTrack;
-  gradeLevel: string; // e.g. 'GRADE 7', 'FORM 1', 'GRADE 10'
-  className: string; // e.g. 'BLUE', 'FORM 1 BLUE'
+  curriculum?: CurriculumType;
+  gradeLevel: string; // e.g. 'GRADE 7', 'FORM 1', 'GRADE 12'
+  className: string; // e.g. 'BLUE', 'RED', 'GREEN', 'A'
   classTeacherId?: string;
   subjects: string[];
 }
@@ -262,6 +287,7 @@ export interface AppDatabaseState {
   calendar: AcademicCalendar;
   schools: School[];
   users: UserAccount[];
+  schoolConfigs: SchoolAcademicConfig[];
   classMappings: ClassMapping[];
   teacherAssignments: TeacherAssignment[];
   students: StudentRecord[];

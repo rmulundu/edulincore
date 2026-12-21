@@ -35,6 +35,7 @@ import {
   getPresetRemarksForScore,
   parseValidScore,
 } from '../utils/grading';
+import { getAssignmentsForTeacher } from '../utils/curriculumPresets';
 import { parseCsvText } from '../utils/csv';
 
 const NAV_ITEMS: NavItem[] = [
@@ -71,37 +72,47 @@ export default function TeacherPortal() {
   const schoolId = currentUser?.schoolId ?? 0;
 
   const [activeTab, setActiveTab] = useState('overview');
-  const [track, setTrack] = useState<EducationTrack>(currentUser?.levelFocus ?? 'primary');
   const [term, setTerm] = useState<'Term 1' | 'Term 2' | 'Term 3'>(db.calendar.currentTerm);
   const [offlineQueueTest, setOfflineQueueTest] = useState(false);
   const [studentSearch, setStudentSearch] = useState('');
   const debouncedSearch = useDebouncedValue(studentSearch, 180);
 
-  const trackClasses = useMemo(
-    () => db.classMappings.filter((c) => c.schoolId === schoolId && c.track === track),
-    [db.classMappings, schoolId, track]
+  // Strict RBAC scope: teachers can only view/enter marks for their exact assigned class-subject slots
+  const myAssignments = useMemo(
+    () => getAssignmentsForTeacher(db.teacherAssignments, schoolId, currentUser?.id),
+    [db.teacherAssignments, schoolId, currentUser?.id]
   );
 
-  const [selectedClassId, setSelectedClassId] = useState<string>('');
-  const activeClass =
-    trackClasses.find((c) => c.id === selectedClassId) ?? trackClasses[0] ?? null;
+  const [selectedAssignmentId, setSelectedAssignmentId] = useState<string>('');
+  const activeAssignment =
+    myAssignments.find((a) => a.id === selectedAssignmentId) ?? myAssignments[0] ?? null;
 
-  const [selectedSubject, setSelectedSubject] = useState<string>('');
-  const activeSubject =
-    activeClass?.subjects.includes(selectedSubject)
-      ? selectedSubject
-      : activeClass?.subjects[0] ?? 'MATHEMATICS';
+  const track: EducationTrack = activeAssignment?.track ?? currentUser?.levelFocus ?? 'secondary';
+  const activeSubject = activeAssignment?.subject ?? '';
+
+  const activeClass = useMemo(() => {
+    if (!activeAssignment) return null;
+    return (
+      db.classMappings.find(
+        (c) =>
+          c.schoolId === schoolId &&
+          c.track === activeAssignment.track &&
+          c.gradeLevel === activeAssignment.gradeLevel &&
+          c.className === activeAssignment.className
+      ) ?? null
+    );
+  }, [db.classMappings, schoolId, activeAssignment]);
 
   const classStudents = useMemo(() => {
-    if (!activeClass) return [];
+    if (!activeAssignment) return [];
     return db.students.filter(
       (s) =>
         s.schoolId === schoolId &&
-        s.track === track &&
-        s.gradeLevel === activeClass.gradeLevel &&
-        s.className === activeClass.className
+        s.track === activeAssignment.track &&
+        s.gradeLevel === activeAssignment.gradeLevel &&
+        s.className === activeAssignment.className
     );
-  }, [db.students, schoolId, track, activeClass]);
+  }, [db.students, schoolId, activeAssignment]);
 
   const visibleStudents = useMemo(() => {
     const q = debouncedSearch.trim().toLowerCase();
@@ -178,12 +189,10 @@ export default function TeacherPortal() {
     const isIncomplete = !allBlank && !allFilled && !hasCellError;
     const errorMessage = v1.error ?? v2.error ?? vExam.error ?? (isIncomplete ? 'Enter CA1, CA2 & Exam or clear all 3.' : undefined);
 
-    const classScale = getGradingScaleForClass(track, activeClass?.gradeLevel);
     const computed =
       allFilled && v1.value !== null && v2.value !== null && vExam.value !== null
-        ? computeSubjectGrade(track, v1.value, v2.value, vExam.value, activeClass?.gradeLevel)
+        ? computeSubjectGrade(track, v1.value, v2.value, vExam.value, activeAssignment?.gradeLevel)
         : null;
-    void classScale;
 
     const isDirty = existing
       ? row.ca1 !== String(existing.ca1) ||
@@ -250,7 +259,10 @@ export default function TeacherPortal() {
   }, [evaluatedRows]);
 
   const handleSaveClassMarks = () => {
-    if (!activeClass) return;
+    if (!activeAssignment) {
+      notify('No teaching assignment selected.', 'warning');
+      return;
+    }
 
     const invalidRows = evaluatedRows.filter((r) => r.hasCellError || r.isIncomplete);
     if (invalidRows.length > 0) {
@@ -306,14 +318,14 @@ export default function TeacherPortal() {
   };
 
   const handleConfirmResetTermMarks = () => {
-    if (!activeClass) return;
+    if (!activeAssignment) return;
     resetTermMarks(
       schoolId,
-      track,
-      activeClass.gradeLevel,
-      activeClass.className,
+      activeAssignment.track,
+      activeAssignment.gradeLevel,
+      activeAssignment.className,
       term,
-      activeSubject
+      activeAssignment.subject
     );
     setDrafts((prev) => {
       const next = { ...prev };
@@ -340,10 +352,11 @@ export default function TeacherPortal() {
     }
   };
 
-  // Validate Bulk CSV rows strictly
+  // Validate Bulk CSV rows strictly against the active assignment's exact class roster
   const parsedBulkPreview = useMemo<ParsedCsvMarkRow[]>(() => {
+    if (!activeAssignment) return [];
     const parsed = parseCsvText(bulkCsv);
-    const byNumber = new Map(db.students.map((s) => [s.studentNumber.toLowerCase(), s]));
+    const byNumber = new Map(classStudents.map((s) => [s.studentNumber.toLowerCase(), s]));
 
     return parsed.rows.map((r, idx) => {
       const num = (r.student_number || '').trim();
@@ -352,7 +365,14 @@ export default function TeacherPortal() {
         return { lineNumber: idx + 2, studentNumber: '', ca1: null, ca2: null, examScore: null, error: 'Missing student_number' };
       }
       if (!stu) {
-        return { lineNumber: idx + 2, studentNumber: num, ca1: null, ca2: null, examScore: null, error: 'Student ID not found' };
+        return {
+          lineNumber: idx + 2,
+          studentNumber: num,
+          ca1: null,
+          ca2: null,
+          examScore: null,
+          error: `Student is not enrolled in ${activeAssignment.gradeLevel} ${activeAssignment.className}`,
+        };
       }
       const c1 = parseValidScore(r.ca1, 100);
       const c2 = parseValidScore(r.ca2, 100);
@@ -386,9 +406,13 @@ export default function TeacherPortal() {
         willOverwrite: existing,
       };
     });
-  }, [bulkCsv, db.students, db.marks, term, activeSubject]);
+  }, [bulkCsv, classStudents, db.marks, term, activeSubject, activeAssignment]);
 
   const executeBulkImport = () => {
+    if (!activeAssignment) {
+      notify('No teaching assignment selected.', 'warning');
+      return;
+    }
     const validRows = parsedBulkPreview.filter((r) => !r.error && r.studentId && r.ca1 !== null && r.ca2 !== null && r.examScore !== null);
     if (validRows.length === 0) {
       notify('No valid rows found in CSV to import.', 'warning');
@@ -437,8 +461,8 @@ export default function TeacherPortal() {
   };
 
   const activeScale = useMemo(
-    () => getGradingScaleForClass(track, activeClass?.gradeLevel),
-    [track, activeClass?.gradeLevel]
+    () => getGradingScaleForClass(track, activeAssignment?.gradeLevel ?? activeClass?.gradeLevel),
+    [track, activeAssignment?.gradeLevel, activeClass?.gradeLevel]
   );
 
   const bandDistribution = useMemo(() => {
@@ -469,10 +493,34 @@ export default function TeacherPortal() {
     >
       <div className="space-y-6">
         {activeTab === 'overview' && (() => {
-          const allSchoolClasses = db.classMappings.filter((c) => c.schoolId === schoolId);
           const allSchoolStudents = db.students.filter((s) => s.schoolId === schoolId);
-          const termMarks = db.marks.filter(
-            (m) => m.schoolId === schoolId && m.term === term
+          const uniqueAssignedClasses = new Set(
+            myAssignments.map((a) => `${a.track}::${a.gradeLevel}::${a.className}`)
+          );
+          const uniqueAssignedSubjects = new Set(myAssignments.map((a) => a.subject));
+          const totalAssignedLearners = myAssignments.reduce((acc, a) => {
+            const count = allSchoolStudents.filter(
+              (s) =>
+                s.track === a.track &&
+                s.gradeLevel === a.gradeLevel &&
+                s.className === a.className
+            ).length;
+            return acc + count;
+          }, 0);
+          const termMarksForMySlots = db.marks.filter((m) =>
+            m.schoolId === schoolId &&
+            m.term === term &&
+            myAssignments.some(
+              (a) =>
+                a.subject === m.subject &&
+                a.track === m.track &&
+                allSchoolStudents.some(
+                  (s) =>
+                    s.id === m.studentId &&
+                    s.gradeLevel === a.gradeLevel &&
+                    s.className === a.className
+                )
+            )
           );
           const queuedCount = db.marks.filter(
             (m) => m.schoolId === schoolId && m.pendingSync
@@ -485,21 +533,23 @@ export default function TeacherPortal() {
                 scopeLabel={school ? school.name : 'Classroom Tier'}
                 metaText={`${term} · ${db.calendar.academicYear}`}
                 title="Teacher Classroom Dashboard"
-                subtitle="Enter continuous assessment and exam scores, upload CSV gradebooks offline, and review mastery distributions."
+                subtitle="Enter continuous assessment and exam scores strictly for your assigned classes and subjects."
                 actions={
                   <>
                     <button
                       type="button"
+                      disabled={myAssignments.length === 0}
                       onClick={() => setActiveTab('gradebook')}
-                      className="min-h-[40px] px-4 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                      className="min-h-[40px] px-4 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                     >
                       <BookOpenCheck className="w-4 h-4" />
                       Open Gradebook
                     </button>
                     <button
                       type="button"
+                      disabled={myAssignments.length === 0}
                       onClick={() => setActiveTab('bulk')}
-                      className="min-h-[40px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                      className="min-h-[40px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                     >
                       <Upload className="w-4 h-4" />
                       Bulk CSV
@@ -510,24 +560,28 @@ export default function TeacherPortal() {
 
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                 <StatTile
-                  label="Configured Classes"
-                  value={allSchoolClasses.length}
+                  label="Assigned Classes"
+                  value={uniqueAssignedClasses.size}
                   icon={Layers}
                   tone="primary"
-                  caption={`${trackClasses.length} on ${track} track`}
+                  caption={`${myAssignments.length} total slot(s)`}
                 />
                 <StatTile
-                  label="Learners in School"
-                  value={allSchoolStudents.length}
+                  label="Assigned Subjects"
+                  value={uniqueAssignedSubjects.size}
                   icon={Users}
-                  caption="Active enrollment"
+                  caption="Scoped by school setup"
                 />
                 <StatTile
                   label="Marks Entered"
-                  value={termMarks.length}
+                  value={termMarksForMySlots.length}
                   icon={ClipboardCheck}
-                  tone={termMarks.length > 0 ? 'success' : 'default'}
-                  caption={`${term} · ${db.calendar.academicYear}`}
+                  tone={termMarksForMySlots.length > 0 ? 'success' : 'default'}
+                  caption={
+                    totalAssignedLearners > 0
+                      ? `of ${totalAssignedLearners} expected`
+                      : `${term} · ${db.calendar.academicYear}`
+                  }
                 />
                 <StatTile
                   label="Queued Offline"
@@ -539,27 +593,31 @@ export default function TeacherPortal() {
               </div>
 
               <SectionCard
-                title="Assigned Classes & Gradebook Completion"
-                subtitle="Select a class to jump directly into CA1, CA2, and Exam entry"
+                title="My Assigned Classes & Subjects"
+                subtitle="Only the exact class-subject slots assigned to you appear below — zero conflicts with other teachers"
               >
-                {allSchoolClasses.length === 0 ? (
+                {myAssignments.length === 0 ? (
                   <EmptyState
                     icon={Layers}
-                    title="No classes configured yet"
-                    description="Ask your Headteacher or School IT Officer to configure classes and subjects before entering learner marks."
+                    title="No teaching assignments yet"
+                    description="Ask your Headteacher or School IT Officer to map your assigned Grade + Class + Subject slots before entering marks."
                   />
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {allSchoolClasses.map((cls) => {
-                      const clsStudents = allSchoolStudents.filter(
+                    {myAssignments.map((assignment) => {
+                      const slotStudents = allSchoolStudents.filter(
                         (s) =>
-                          s.track === cls.track &&
-                          s.gradeLevel === cls.gradeLevel &&
-                          s.className === cls.className
+                          s.track === assignment.track &&
+                          s.gradeLevel === assignment.gradeLevel &&
+                          s.className === assignment.className
                       );
-                      const expectedMarks = clsStudents.length * cls.subjects.length;
-                      const enteredMarks = termMarks.filter((m) =>
-                        clsStudents.some((s) => s.id === m.studentId)
+                      const expectedMarks = slotStudents.length;
+                      const enteredMarks = db.marks.filter(
+                        (m) =>
+                          m.schoolId === schoolId &&
+                          m.term === term &&
+                          m.subject === assignment.subject &&
+                          slotStudents.some((s) => s.id === m.studentId)
                       ).length;
                       const pct =
                         expectedMarks > 0
@@ -567,24 +625,25 @@ export default function TeacherPortal() {
                           : 0;
                       return (
                         <div
-                          key={cls.id}
+                          key={assignment.id}
                           className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-3"
                         >
                           <div className="flex items-start justify-between gap-2">
                             <div>
                               <p className="text-sm font-bold text-slate-900 dark:text-white">
-                                {cls.gradeLevel} · {cls.className}
+                                {assignment.gradeLevel} · {assignment.className}
+                              </p>
+                              <p className="text-xs font-semibold text-blue-700 dark:text-blue-400">
+                                {assignment.subject}
                               </p>
                               <p className="text-[11px] text-slate-500 capitalize">
-                                {cls.track} · {clsStudents.length} learner(s) · {cls.subjects.length} subjects
+                                {assignment.track} · {slotStudents.length} learner(s)
                               </p>
                             </div>
                             <button
                               type="button"
                               onClick={() => {
-                                setTrack(cls.track);
-                                setSelectedClassId(cls.id);
-                                setSelectedSubject(cls.subjects[0] ?? 'MATHEMATICS');
+                                setSelectedAssignmentId(assignment.id);
                                 setActiveTab('gradebook');
                               }}
                               className="min-h-[34px] px-3 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-[11px] font-semibold whitespace-nowrap shrink-0"
@@ -612,52 +671,38 @@ export default function TeacherPortal() {
           );
         })()}
 
-        {/* Track & Class Selector (shown for Gradebook / Bulk / Analytics tabs) */}
-        {activeTab !== 'overview' && (
+        {/* Assignment-Scoped Selector (shown for Gradebook / Bulk / Analytics tabs) */}
+        {activeTab !== 'overview' && myAssignments.length === 0 && (
+          <SectionCard
+            title="Marks Entry Locked"
+            subtitle="No classes or subjects have been assigned to your account."
+          >
+            <EmptyState
+              icon={Layers}
+              title="No teaching assignments found"
+              description="Your Headteacher or School IT Officer must assign your exact classes and subjects before you can enter marks or import scores."
+            />
+          </SectionCard>
+        )}
+
+        {activeTab !== 'overview' && myAssignments.length > 0 && (
         <div className="no-print rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5 text-xs">
-            <div className="inline-flex rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
-              {(['primary', 'secondary'] as const).map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  onClick={() => setTrack(t)}
-                  className={`min-h-[34px] px-3 rounded-lg font-semibold capitalize transition-colors ${
-                    track === t
-                      ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  {t === 'primary' ? 'Primary (G1–6 / G1–7)' : 'Secondary (Forms 1–6 / G10–12)'}
-                </button>
-              ))}
-            </div>
-
-            <select
-              aria-label="Select class"
-              value={activeClass?.id ?? ''}
-              onChange={(e) => setSelectedClassId(e.target.value)}
-              className="min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
-            >
-              {trackClasses.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.gradeLevel} · {c.className}
-                </option>
-              ))}
-            </select>
-
-            <select
-              aria-label="Select subject"
-              value={activeSubject}
-              onChange={(e) => setSelectedSubject(e.target.value)}
-              className="min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
-            >
-              {(activeClass?.subjects ?? []).map((subj) => (
-                <option key={subj} value={subj}>
-                  {subj}
-                </option>
-              ))}
-            </select>
+            <label className="inline-flex items-center gap-2 font-semibold text-slate-600 dark:text-slate-300">
+              <span className="whitespace-nowrap">My Assignment</span>
+              <select
+                aria-label="Select assigned class and subject"
+                value={activeAssignment?.id ?? ''}
+                onChange={(e) => setSelectedAssignmentId(e.target.value)}
+                className="min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold text-slate-900 dark:text-white"
+              >
+                {myAssignments.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.gradeLevel} {a.className} — {a.subject} ({a.track})
+                  </option>
+                ))}
+              </select>
+            </label>
 
             <select
               aria-label="Select term"
@@ -684,12 +729,12 @@ export default function TeacherPortal() {
         </div>
         )}
 
-        {activeTab === 'gradebook' && (
+        {activeTab === 'gradebook' && activeAssignment && (
           <div className="print-only-slip rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                  {activeClass?.gradeLevel} {activeClass?.className} · {activeSubject} ({term})
+                  {activeAssignment.gradeLevel} {activeAssignment.className} · {activeAssignment.subject} ({term})
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                   {track === 'primary'
@@ -981,11 +1026,11 @@ export default function TeacherPortal() {
           </div>
         )}
 
-        {activeTab === 'bulk' && (
+        {activeTab === 'bulk' && activeAssignment && (
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
             <div>
               <h2 className="text-base font-bold">
-                Bulk Gradebook CSV Upload ({activeSubject} · {term})
+                Bulk Gradebook CSV Upload ({activeAssignment.gradeLevel} {activeAssignment.className} · {activeAssignment.subject} · {term})
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
                 Upload or paste CSV with columns <code className="font-mono-num">student_number,ca1,ca2,exam_score</code>. All scores are validated strictly between 0 and 100.
@@ -1036,15 +1081,15 @@ export default function TeacherPortal() {
           </div>
         )}
 
-        {activeTab === 'analytics' && (
+        {activeTab === 'analytics' && activeAssignment && (
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-5">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <div>
                 <h2 className="text-base font-bold">
-                  Subject Mastery Distribution · {activeSubject} ({term})
+                  Subject Mastery Distribution · {activeAssignment.subject} ({term})
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {activeScale.title} · {activeClass?.gradeLevel ?? ''} {activeClass?.className ?? ''}
+                  {activeScale.title} · {activeAssignment.gradeLevel} {activeAssignment.className}
                 </p>
               </div>
               <span className="text-xs font-mono-num font-semibold text-slate-600 dark:text-slate-300">
@@ -1088,7 +1133,7 @@ export default function TeacherPortal() {
       <ConfirmDialog
         open={confirmResetOpen}
         title="Reset Term Marks?"
-        description={`This will permanently clear all saved ${activeSubject} marks for ${activeClass?.gradeLevel ?? ''} ${activeClass?.className ?? ''} in ${term}. This action cannot be undone unless you restore a backup snapshot.`}
+        description={`This will permanently clear all saved ${activeAssignment?.subject ?? ''} marks for ${activeAssignment?.gradeLevel ?? ''} ${activeAssignment?.className ?? ''} in ${term}. This action cannot be undone unless you restore a backup snapshot.`}
         confirmLabel="Clear Saved Marks"
         tone="danger"
         onConfirm={handleConfirmResetTermMarks}
