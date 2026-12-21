@@ -17,6 +17,11 @@ import {
   GraduationCap,
   ClipboardList,
   UserCheck,
+  Copy,
+  Check,
+  KeyRound,
+  ArrowRight,
+  X,
 } from 'lucide-react';
 import { AppShell, type NavItem } from '../components/AppShell';
 import { AccountEditModal } from '../components/AccountEditModal';
@@ -50,6 +55,7 @@ import {
   getPasswordStrength,
   hashPassword,
 } from '../utils/passwordUtils';
+import { copyTextToClipboard } from '../utils/portalRoutes';
 
 const NAV_ITEMS: NavItem[] = [
   { id: 'dashboard', label: 'Dashboard', shortLabel: 'Dashboard', icon: Home },
@@ -111,16 +117,25 @@ export default function SchoolItPortal() {
   const [stuSelectedGrade, setStuSelectedGrade] = useState('');
   const [stuSelectedClassId, setStuSelectedClassId] = useState('');
 
-  // Provision User state (teachers are registered generally first; classes/subjects assigned separately)
+  // Provision User state (teachers are registered with required contact details + auto-generated first-time password)
   const [newStaffName, setNewStaffName] = useState('');
   const [newStaffEmail, setNewStaffEmail] = useState('');
   const [newStaffPhone, setNewStaffPhone] = useState('');
   const [newStaffRole, setNewStaffRole] = useState<UserRole>('teacher');
   const [newStaffTrack, setNewStaffTrack] = useState<EducationTrack>('primary');
-  const [newStaffPassword, setNewStaffPassword] = useState('');
-  const [showStaffPassword, setShowStaffPassword] = useState(false);
+  const [newStaffPassword, setNewStaffPassword] = useState(() => generateStrongPassword(12));
+  const [showStaffPassword, setShowStaffPassword] = useState(true);
   const [staffMustChange, setStaffMustChange] = useState(true);
   const [savingStaff, setSavingStaff] = useState(false);
+  const [preselectedTeacherId, setPreselectedTeacherId] = useState<string | null>(null);
+  const [copiedCredentialKey, setCopiedCredentialKey] = useState<'form' | 'password' | 'bundle' | null>(null);
+  const [createdTeacherCredentials, setCreatedTeacherCredentials] = useState<{
+    id: string;
+    fullName: string;
+    email: string;
+    phoneNumber: string;
+    tempPassword: string;
+  } | null>(null);
 
   const [csvText, setCsvText] = useState(SAMPLE_CSV);
 
@@ -311,16 +326,44 @@ export default function SchoolItPortal() {
     }
   };
 
+  const handleCopyCredential = async (
+    value: string,
+    key: 'form' | 'password' | 'bundle',
+    label: string
+  ) => {
+    const ok = await copyTextToClipboard(value);
+    if (ok) {
+      setCopiedCredentialKey(key);
+      notify(`${label} copied to clipboard.`, 'success');
+      window.setTimeout(() => {
+        setCopiedCredentialKey((prev) => (prev === key ? null : prev));
+      }, 2200);
+    } else {
+      notify('Could not copy automatically. Select and copy manually.', 'warning');
+    }
+  };
+
+  const handleOpenAssignmentsForTeacher = (teacherId: string) => {
+    setPreselectedTeacherId(teacherId);
+    setActiveTab('assignments');
+  };
+
   const handleProvisionUser = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!schoolId || !school) {
       notify('Your account is not linked to a registered school yet.', 'error');
       return;
     }
+    const isTeacher = newStaffRole === 'teacher';
     const name = newStaffName.trim();
     const email = newStaffEmail.trim().toLowerCase();
+    const phone = newStaffPhone.trim();
     if (!name || !email || !email.includes('@')) {
-      notify('Enter both full name and a valid school email.', 'warning');
+      notify('Enter both full name and a valid school email address.', 'warning');
+      return;
+    }
+    if (isTeacher && phone.replace(/\D/g, '').length < 7) {
+      notify('Enter a valid phone number for the teacher (used for password recovery).', 'warning');
       return;
     }
     if (!assignableRoles.includes(newStaffRole)) {
@@ -331,9 +374,12 @@ export default function SchoolItPortal() {
       notify(`An account with email "${email}" already exists.`, 'error');
       return;
     }
-    if (newStaffPassword) {
-      const strength = getPasswordStrength(newStaffPassword);
-      if (newStaffPassword.length < 8 || strength.score < 2) {
+    const effectivePassword = isTeacher
+      ? newStaffPassword.trim() || generateStrongPassword(12)
+      : newStaffPassword;
+    if (effectivePassword) {
+      const strength = getPasswordStrength(effectivePassword);
+      if (effectivePassword.length < 8 || strength.score < 2) {
         notify('Use a stronger password (8+ chars with letters, numbers, or symbols).', 'warning');
         return;
       }
@@ -344,25 +390,38 @@ export default function SchoolItPortal() {
         id: `usr_${Date.now()}`,
         fullName: name,
         email,
-        phoneNumber: newStaffPhone.trim() || undefined,
+        phoneNumber: phone || undefined,
         role: newStaffRole,
         schoolId,
         district: school.district,
         province: school.province,
-        levelFocus: newStaffRole === 'teacher' ? undefined : newStaffTrack,
-        mustChangePassword: newStaffPassword ? staffMustChange : false,
+        levelFocus: isTeacher ? undefined : newStaffTrack,
+        mustChangePassword: isTeacher ? true : effectivePassword ? staffMustChange : false,
         active: true,
       };
-      if (newStaffPassword) {
+      if (effectivePassword) {
         const salt = generateSalt();
         account.passwordSalt = salt;
-        account.passwordHash = await hashPassword(newStaffPassword, salt);
+        account.passwordHash = await hashPassword(effectivePassword, salt);
       }
       if (upsertUser(account)) {
+        if (isTeacher) {
+          setCreatedTeacherCredentials({
+            id: account.id,
+            fullName: name,
+            email,
+            phoneNumber: phone,
+            tempPassword: effectivePassword,
+          });
+          setNewStaffPassword(generateStrongPassword(12));
+          setShowStaffPassword(true);
+          setStaffMustChange(true);
+        } else {
+          setNewStaffPassword('');
+        }
         setNewStaffName('');
         setNewStaffEmail('');
         setNewStaffPhone('');
-        setNewStaffPassword('');
       }
     } finally {
       setSavingStaff(false);
@@ -773,213 +832,397 @@ export default function SchoolItPortal() {
       )}
 
       {activeTab === 'users' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <form
-            onSubmit={handleProvisionUser}
-            className="lg:col-span-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3.5 text-xs"
-          >
-            <div>
-              <h2 className="text-base font-bold">Add School Account</h2>
-              {school && (
-                <p className="text-[11px] text-slate-500 mt-0.5">
-                  Scoped to {school.name} ({school.code})
-                </p>
-              )}
-            </div>
-            <label className="block font-semibold text-slate-700 dark:text-slate-300">
-              Full Name
-              <input
-                type="text"
-                required
-                value={newStaffName}
-                onChange={(e) => setNewStaffName(e.target.value)}
-                className="mt-1 w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-              />
-            </label>
-            <label className="block font-semibold text-slate-700 dark:text-slate-300">
-              School Email
-              <input
-                type="email"
-                required
-                value={newStaffEmail}
-                onChange={(e) => setNewStaffEmail(e.target.value)}
-                className="mt-1 w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-              />
-            </label>
-            <label className="block font-semibold text-slate-700 dark:text-slate-300">
-              Phone (optional)
-              <input
-                type="tel"
-                value={newStaffPhone}
-                onChange={(e) => setNewStaffPhone(e.target.value)}
-                className="mt-1 w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-              />
-            </label>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-              <label className={`block font-semibold text-slate-700 dark:text-slate-300 ${newStaffRole === 'teacher' ? 'sm:col-span-2' : ''}`}>
-                Role
-                <select
-                  value={newStaffRole}
-                  onChange={(e) => setNewStaffRole(e.target.value as UserRole)}
-                  className="mt-1 w-full min-h-[40px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+        <div className="space-y-6">
+          {createdTeacherCredentials && (
+            <div className="rounded-2xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 p-5 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                    <KeyRound className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-bold text-emerald-950 dark:text-emerald-100">
+                      Teacher Enrolled — Share First-Time Login Details
+                    </h3>
+                    <p className="text-xs text-emerald-800 dark:text-emerald-300 mt-0.5">
+                      Copy and share this one-time password now. It is stored encrypted and cannot be viewed again. On first sign-in, the system will require {createdTeacherCredentials.fullName} to set a new password and confirm their profile.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCreatedTeacherCredentials(null)}
+                  className="p-1.5 rounded-lg text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50"
+                  aria-label="Dismiss login details card"
                 >
-                  {assignableRoles.map((roleKey) => (
-                    <option key={roleKey} value={roleKey}>
-                      {ROLE_DEFINITIONS[roleKey].shortLabel}
-                    </option>
-                  ))}
-                </select>
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                <div className="rounded-xl bg-white dark:bg-slate-900 border border-emerald-200/80 dark:border-emerald-900 px-3 py-2.5">
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Full Name</p>
+                  <p className="font-semibold text-slate-900 dark:text-slate-100 mt-0.5 truncate">
+                    {createdTeacherCredentials.fullName}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-white dark:bg-slate-900 border border-emerald-200/80 dark:border-emerald-900 px-3 py-2.5">
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Teacher Email</p>
+                  <p className="font-semibold text-slate-900 dark:text-slate-100 mt-0.5 truncate">
+                    {createdTeacherCredentials.email}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-white dark:bg-slate-900 border border-emerald-200/80 dark:border-emerald-900 px-3 py-2.5">
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Phone Number</p>
+                  <p className="font-semibold text-slate-900 dark:text-slate-100 mt-0.5 truncate font-mono-num">
+                    {createdTeacherCredentials.phoneNumber}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-white dark:bg-slate-900 border border-emerald-200/80 dark:border-emerald-900 px-3 py-2.5 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">First-Time Password</p>
+                    <p className="font-bold font-mono text-slate-900 dark:text-slate-100 mt-0.5 select-all truncate">
+                      {createdTeacherCredentials.tempPassword}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleCopyCredential(
+                        createdTeacherCredentials.tempPassword,
+                        'password',
+                        'First-time password'
+                      )
+                    }
+                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 shrink-0"
+                    aria-label="Copy first-time password"
+                  >
+                    {copiedCredentialKey === 'password' ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleCopyCredential(
+                      [
+                        `EduLinCore Teacher Login (${school?.name ?? 'School'})`,
+                        `Name: ${createdTeacherCredentials.fullName}`,
+                        `Email: ${createdTeacherCredentials.email}`,
+                        `Phone: ${createdTeacherCredentials.phoneNumber}`,
+                        `First-Time Password: ${createdTeacherCredentials.tempPassword}`,
+                        'Note: You will be asked to change this password and confirm your profile on first login.',
+                      ].join('\n'),
+                      'bundle',
+                      'Teacher login details'
+                    )
+                  }
+                  className="min-h-[38px] px-3.5 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-900 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                >
+                  {copiedCredentialKey === 'bundle' ? (
+                    <Check className="w-3.5 h-3.5" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  {copiedCredentialKey === 'bundle' ? 'Copied Login Details' : 'Copy Login Details'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleOpenAssignmentsForTeacher(createdTeacherCredentials.id)}
+                  className="min-h-[38px] px-4 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                >
+                  Assign Classes & Subjects
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <form
+              onSubmit={handleProvisionUser}
+              className="lg:col-span-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3.5 text-xs"
+            >
+              <div>
+                <h2 className="text-base font-bold">
+                  {newStaffRole === 'teacher' ? 'Enroll New Teacher' : 'Add School Account'}
+                </h2>
+                {school && (
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Scoped to {school.name} ({school.code})
+                  </p>
+                )}
+              </div>
+              <label className="block font-semibold text-slate-700 dark:text-slate-300">
+                Full Name
+                <input
+                  type="text"
+                  required
+                  value={newStaffName}
+                  onChange={(e) => setNewStaffName(e.target.value)}
+                  placeholder={newStaffRole === 'teacher' ? 'e.g. Mutale Banda' : ''}
+                  className="mt-1 w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                />
               </label>
-              {newStaffRole !== 'teacher' && (
-                <label className="block font-semibold text-slate-700 dark:text-slate-300">
-                  Track
+              <label className="block font-semibold text-slate-700 dark:text-slate-300">
+                {newStaffRole === 'teacher' ? 'Teacher Email Address' : 'School Email'}
+                <input
+                  type="email"
+                  required
+                  value={newStaffEmail}
+                  onChange={(e) => setNewStaffEmail(e.target.value)}
+                  placeholder={newStaffRole === 'teacher' ? 'e.g. m.banda@school.edu.zm' : ''}
+                  className="mt-1 w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                />
+              </label>
+              <label className="block font-semibold text-slate-700 dark:text-slate-300">
+                {newStaffRole === 'teacher' ? 'Phone Number' : 'Phone (optional)'}
+                <input
+                  type="tel"
+                  required={newStaffRole === 'teacher'}
+                  value={newStaffPhone}
+                  onChange={(e) => setNewStaffPhone(e.target.value)}
+                  placeholder={newStaffRole === 'teacher' ? 'e.g. 0977123456' : ''}
+                  className="mt-1 w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                />
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                <label className={`block font-semibold text-slate-700 dark:text-slate-300 ${newStaffRole === 'teacher' ? 'sm:col-span-2' : ''}`}>
+                  Role
                   <select
-                    value={newStaffTrack}
-                    onChange={(e) => setNewStaffTrack(e.target.value as EducationTrack)}
+                    value={newStaffRole}
+                    onChange={(e) => {
+                      const nextRole = e.target.value as UserRole;
+                      setNewStaffRole(nextRole);
+                      if (nextRole === 'teacher') {
+                        if (!newStaffPassword) {
+                          setNewStaffPassword(generateStrongPassword(12));
+                        }
+                        setShowStaffPassword(true);
+                        setStaffMustChange(true);
+                      }
+                    }}
                     className="mt-1 w-full min-h-[40px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
                   >
-                    <option value="primary">Primary</option>
-                    <option value="secondary">Secondary</option>
+                    {assignableRoles.map((roleKey) => (
+                      <option key={roleKey} value={roleKey}>
+                        {ROLE_DEFINITIONS[roleKey].shortLabel}
+                      </option>
+                    ))}
                   </select>
                 </label>
-              )}
-            </div>
-            {newStaffRole === 'teacher' && (
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Register the teacher generally here with contact details. Assign their exact classes and subjects under Teacher Assignments.
-              </p>
-            )}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-700 dark:text-slate-300">
-                  Initial Password (optional)
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNewStaffPassword(generateStrongPassword(12));
-                    setShowStaffPassword(true);
-                  }}
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 dark:text-blue-400 hover:underline"
-                >
-                  <RefreshCw className="w-3 h-3" />
-                  Generate
-                </button>
+                {newStaffRole !== 'teacher' && (
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300">
+                    Track
+                    <select
+                      value={newStaffTrack}
+                      onChange={(e) => setNewStaffTrack(e.target.value as EducationTrack)}
+                      className="mt-1 w-full min-h-[40px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                    >
+                      <option value="primary">Primary</option>
+                      <option value="secondary">Secondary</option>
+                    </select>
+                  </label>
+                )}
               </div>
-              <div className="relative">
-                <input
-                  type={showStaffPassword ? 'text' : 'password'}
-                  value={newStaffPassword}
-                  onChange={(e) => setNewStaffPassword(e.target.value)}
-                  autoComplete="new-password"
-                  className="w-full min-h-[40px] pl-3 pr-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowStaffPassword((v) => !v)}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                  aria-label={showStaffPassword ? 'Hide password' : 'Show password'}
-                >
-                  {showStaffPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-              <PasswordStrengthMeter password={newStaffPassword} />
-            </div>
-            {newStaffPassword && (
-              <label className="inline-flex items-center gap-2 text-slate-700 dark:text-slate-300 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={staffMustChange}
-                  onChange={(e) => setStaffMustChange(e.target.checked)}
-                  className="rounded border-slate-300 accent-blue-600"
-                />
-                Require change on first login
-              </label>
-            )}
-            <button
-              type="submit"
-              disabled={savingStaff || !school}
-              className="w-full min-h-[42px] rounded-xl bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 disabled:opacity-50"
-            >
-              {savingStaff ? 'Saving...' : 'Provision User'}
-            </button>
-          </form>
 
-          <div className="lg:col-span-8 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-base font-bold">School Directory ({schoolUsers.length})</h2>
-              <input
-                type="search"
-                value={userSearch}
-                onChange={(e) => {
-                  setUserSearch(e.target.value);
-                  setUserPage(1);
-                }}
-                placeholder="Search staff or learners..."
-                className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
-              />
-            </div>
-
-            {pagedUsers.length === 0 ? (
-              <p className="text-xs text-slate-500 py-6 text-center">
-                No accounts found for this school yet.
-              </p>
-            ) : (
-              <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
-                {pagedUsers.map((u) => {
-                  const canEdit = canManageUser(currentUser, u) && u.id !== currentUser?.id;
-                  return (
-                    <div key={u.id} className="py-3 flex items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="font-semibold text-slate-900 dark:text-slate-100 truncate">
-                          {u.fullName}
-                        </p>
-                        <p className="text-[11px] text-slate-500 truncate">
-                          {u.email} · {ROLE_DEFINITIONS[u.role].shortLabel}
-                          {u.levelFocus ? ` · ${u.levelFocus}` : ''}
-                          {u.phoneNumber ? ` · ${u.phoneNumber}` : ''}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          disabled={!canEdit}
-                          onClick={() => upsertUser({ ...u, active: !u.active })}
-                          className={`px-2.5 py-1 rounded-md font-semibold text-[11px] disabled:opacity-60 ${
-                            u.active
-                              ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400'
-                              : 'bg-red-50 dark:bg-red-950/50 text-red-700 dark:text-red-400'
-                          }`}
-                        >
-                          {u.active ? 'Active' : 'Disabled'}
-                        </button>
-                        {canEdit && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => setEditingUser(u)}
-                              className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-[11px] font-semibold inline-flex items-center gap-1"
-                            >
-                              <Pencil className="w-3 h-3" />
-                              Edit
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setPendingDeleteUser(u)}
-                              className="p-1.5 rounded-md border border-red-200 dark:border-red-900 bg-red-50/70 dark:bg-red-950/40 hover:bg-red-100 text-red-600 dark:text-red-400"
-                              aria-label={`Delete ${u.fullName}`}
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </>
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-700 dark:text-slate-300">
+                    {newStaffRole === 'teacher'
+                      ? 'Auto-Generated First-Time Password'
+                      : 'Initial Password (optional)'}
+                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {newStaffPassword && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleCopyCredential(newStaffPassword, 'form', 'First-time password')
+                        }
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:underline"
+                      >
+                        {copiedCredentialKey === 'form' ? (
+                          <Check className="w-3 h-3 text-emerald-600" />
+                        ) : (
+                          <Copy className="w-3 h-3" />
                         )}
-                      </div>
-                    </div>
-                  );
-                })}
+                        Copy
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewStaffPassword(generateStrongPassword(12));
+                        setShowStaffPassword(true);
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 dark:text-blue-400 hover:underline"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      Regenerate
+                    </button>
+                  </div>
+                </div>
+                <div className="relative">
+                  <input
+                    type={showStaffPassword ? 'text' : 'password'}
+                    required={newStaffRole === 'teacher'}
+                    readOnly={newStaffRole === 'teacher'}
+                    value={newStaffPassword}
+                    onChange={(e) => setNewStaffPassword(e.target.value)}
+                    autoComplete="new-password"
+                    className={`w-full min-h-[40px] pl-3 pr-10 rounded-xl border border-slate-200 dark:border-slate-700 font-mono ${
+                      newStaffRole === 'teacher'
+                        ? 'bg-slate-100 dark:bg-slate-800/80 text-slate-900 dark:text-slate-100 select-all'
+                        : 'bg-slate-50 dark:bg-slate-800'
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowStaffPassword((v) => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                    aria-label={showStaffPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {showStaffPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                <PasswordStrengthMeter password={newStaffPassword} />
               </div>
-            )}
-            <Pagination page={userPage} pageSize={pageSize} total={schoolUsers.length} onPageChange={setUserPage} />
+
+              {newStaffRole === 'teacher' ? (
+                <div className="rounded-xl border border-blue-200/80 dark:border-blue-900 bg-blue-50/70 dark:bg-blue-950/30 p-3 text-[11px] text-blue-900 dark:text-blue-200 leading-relaxed">
+                  First-time login is protected automatically. The teacher signs in with this password, is prompted to set their own password and update their profile, and can then be mapped under <strong>Teacher Assignments</strong>.
+                </div>
+              ) : (
+                newStaffPassword && (
+                  <label className="inline-flex items-center gap-2 text-slate-700 dark:text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={staffMustChange}
+                      onChange={(e) => setStaffMustChange(e.target.checked)}
+                      className="rounded border-slate-300 accent-blue-600"
+                    />
+                    Require change on first login
+                  </label>
+                )
+              )}
+
+              <button
+                type="submit"
+                disabled={savingStaff || !school}
+                className="w-full min-h-[42px] rounded-xl bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 disabled:opacity-50"
+              >
+                {savingStaff
+                  ? 'Saving...'
+                  : newStaffRole === 'teacher'
+                  ? 'Enroll Teacher & Show Login'
+                  : 'Provision User'}
+              </button>
+            </form>
+
+            <div className="lg:col-span-8 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="text-base font-bold">School Directory ({schoolUsers.length})</h2>
+                <input
+                  type="search"
+                  value={userSearch}
+                  onChange={(e) => {
+                    setUserSearch(e.target.value);
+                    setUserPage(1);
+                  }}
+                  placeholder="Search staff or learners..."
+                  className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                />
+              </div>
+
+              {pagedUsers.length === 0 ? (
+                <p className="text-xs text-slate-500 py-6 text-center">
+                  No accounts found for this school yet.
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+                  {pagedUsers.map((u) => {
+                    const canEdit = canManageUser(currentUser, u) && u.id !== currentUser?.id;
+                    const teacherSlotCount =
+                      u.role === 'teacher'
+                        ? schoolAssignments.filter((a) => a.teacherId === u.id).length
+                        : 0;
+                    return (
+                      <div key={u.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                            {u.fullName}
+                          </p>
+                          <p className="text-[11px] text-slate-500 truncate">
+                            {u.email} · {ROLE_DEFINITIONS[u.role].shortLabel}
+                            {u.levelFocus ? ` · ${u.levelFocus}` : ''}
+                            {u.phoneNumber ? ` · ${u.phoneNumber}` : ''}
+                            {u.role === 'teacher'
+                              ? teacherSlotCount > 0
+                                ? ` · ${teacherSlotCount} slot${teacherSlotCount === 1 ? '' : 's'} assigned`
+                                : ' · No assignments yet'
+                              : ''}
+                            {u.mustChangePassword ? ' · First login pending' : ''}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {u.role === 'teacher' && u.active && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenAssignmentsForTeacher(u.id)}
+                              className="px-2.5 py-1 rounded-md border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-900/50 text-blue-700 dark:text-blue-300 text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                            >
+                              <UserCheck className="w-3 h-3" />
+                              Assign
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={!canEdit}
+                            onClick={() => upsertUser({ ...u, active: !u.active })}
+                            className={`px-2.5 py-1 rounded-md font-semibold text-[11px] disabled:opacity-60 ${
+                              u.active
+                                ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400'
+                                : 'bg-red-50 dark:bg-red-950/50 text-red-700 dark:text-red-400'
+                            }`}
+                          >
+                            {u.active ? 'Active' : 'Disabled'}
+                          </button>
+                          {canEdit && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setEditingUser(u)}
+                                className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-[11px] font-semibold inline-flex items-center gap-1"
+                              >
+                                <Pencil className="w-3 h-3" />
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setPendingDeleteUser(u)}
+                                className="p-1.5 rounded-md border border-red-200 dark:border-red-900 bg-red-50/70 dark:bg-red-950/40 hover:bg-red-100 text-red-600 dark:text-red-400"
+                                aria-label={`Delete ${u.fullName}`}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              <Pagination page={userPage} pageSize={pageSize} total={schoolUsers.length} onPageChange={setUserPage} />
+            </div>
           </div>
         </div>
       )}
@@ -1130,6 +1373,7 @@ export default function SchoolItPortal() {
           onGoToSetup={() => setActiveTab('mapping')}
           onGoToUsers={() => setActiveTab('users')}
           notify={notify}
+          initialTeacherId={preselectedTeacherId}
         />
       )}
 

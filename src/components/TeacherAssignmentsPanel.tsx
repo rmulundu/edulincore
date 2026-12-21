@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
@@ -25,6 +25,7 @@ interface TeacherAssignmentsPanelProps {
   onGoToSetup: () => void;
   onGoToUsers: () => void;
   notify: (msg: string, tone?: 'success' | 'info' | 'warning' | 'error') => void;
+  initialTeacherId?: string | null;
 }
 
 export function TeacherAssignmentsPanel({
@@ -37,12 +38,20 @@ export function TeacherAssignmentsPanel({
   onGoToSetup,
   onGoToUsers,
   notify,
+  initialTeacherId,
 }: TeacherAssignmentsPanelProps) {
-  const [selectedTeacherId, setSelectedTeacherId] = useState<string>('');
+  const [selectedTeacherId, setSelectedTeacherId] = useState<string>(initialTeacherId ?? '');
   const [selectedSubject, setSelectedSubject] = useState<string>('');
   const [selectedClassIds, setSelectedClassIds] = useState<string[]>([]);
   const [allowReassign, setAllowReassign] = useState(false);
   const [viewMode, setViewMode] = useState<'by_teacher' | 'by_class'>('by_teacher');
+
+  useEffect(() => {
+    if (initialTeacherId && teachers.some((t) => t.id === initialTeacherId)) {
+      setSelectedTeacherId(initialTeacherId);
+      setViewMode('by_teacher');
+    }
+  }, [initialTeacherId, teachers]);
   const [pendingDelete, setPendingDelete] = useState<TeacherAssignment | null>(null);
   const [pendingReassignConfirm, setPendingReassignConfirm] = useState<{
     incoming: Omit<TeacherAssignment, 'id'>[];

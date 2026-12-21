@@ -7,6 +7,7 @@ import {
   getPasswordStrength,
   hashPassword,
   isInitialDefaultAdminPassword,
+  verifyPasswordHash,
 } from '../utils/passwordUtils';
 import { PasswordStrengthMeter } from './PasswordStrengthMeter';
 
@@ -23,6 +24,7 @@ export function FirstLoginSetupModal({
 
   const isMandatory = mode === 'first_login';
   const isNewAdminProfile = isMandatory && currentUser?.role === 'system_admin';
+  const isTeacherFirstLogin = isMandatory && currentUser?.role === 'teacher';
 
   const [fullName, setFullName] = useState(isNewAdminProfile ? '' : (currentUser?.fullName ?? ''));
   const [email, setEmail] = useState(isNewAdminProfile ? '' : (currentUser?.email ?? ''));
@@ -58,6 +60,12 @@ export function FirstLoginSetupModal({
       return;
     }
 
+    const cleanPhone = phoneNumber.trim();
+    if (isTeacherFirstLogin && cleanPhone.replace(/\D/g, '').length < 7) {
+      setError('Enter a valid phone number (used for password recovery).');
+      return;
+    }
+
     if (isMandatory || newPassword.length > 0 || confirmPassword.length > 0) {
       const strength = getPasswordStrength(newPassword);
       if (newPassword.length < 8 || strength.score < 2) {
@@ -72,6 +80,17 @@ export function FirstLoginSetupModal({
       if (stillDefault) {
         setError('Choose a password different from the default password.');
         return;
+      }
+      if (currentUser.passwordHash && currentUser.passwordSalt) {
+        const reusedTemp = await verifyPasswordHash(
+          newPassword,
+          currentUser.passwordSalt,
+          currentUser.passwordHash
+        );
+        if (reusedTemp) {
+          setError('Choose a new password different from your first-time temporary password.');
+          return;
+        }
       }
     }
 
@@ -115,6 +134,8 @@ export function FirstLoginSetupModal({
               {isMandatory
                 ? isNewAdminProfile
                   ? 'Create Your New Admin Profile'
+                  : isTeacherFirstLogin
+                  ? 'Complete Your Teacher Profile & Password'
                   : 'Set Your New Password'
                 : 'Profile & Password'}
             </h2>
@@ -137,6 +158,21 @@ export function FirstLoginSetupModal({
               Signed in with the default account. Enter your real name, email, phone number, and a strong new password to create your System Admin profile.
             </p>
           )}
+          {isTeacherFirstLogin && (
+            <div className="text-xs text-blue-950 dark:text-blue-200 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 rounded-lg px-3.5 py-3 space-y-1 leading-relaxed">
+              <p className="font-bold">Welcome! Complete these quick steps to activate your account:</p>
+              <ol className="list-decimal list-inside space-y-0.5 text-[11px] text-blue-900 dark:text-blue-300">
+                <li>Confirm or update your full name, email address, and phone number.</li>
+                <li>Replace your system-generated temporary password with a personal password.</li>
+                <li>You can update your profile anytime later from <strong>My Profile</strong>.</li>
+              </ol>
+            </div>
+          )}
+          {!isNewAdminProfile && !isTeacherFirstLogin && isMandatory && (
+            <p className="text-xs text-slate-600 dark:text-slate-400 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 rounded-lg px-3 py-2.5 leading-relaxed">
+              You signed in with a temporary password. Confirm your profile details and choose a new strong password to continue.
+            </p>
+          )}
           <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
             Full Name
             <input
@@ -146,6 +182,11 @@ export function FirstLoginSetupModal({
               onChange={(e) => setFullName(e.target.value)}
               className="mt-1 w-full min-h-[42px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
+            {isTeacherFirstLogin && (
+              <span className="mt-1 block text-[11px] font-normal text-slate-500">
+                Displayed on mark sheets, reports, and class assignments.
+              </span>
+            )}
           </label>
 
           <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
@@ -158,12 +199,18 @@ export function FirstLoginSetupModal({
               autoComplete="email"
               className="mt-1 w-full min-h-[42px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
+            {isTeacherFirstLogin && (
+              <span className="mt-1 block text-[11px] font-normal text-slate-500">
+                Used to sign in. If you change it, use the updated email next time.
+              </span>
+            )}
           </label>
 
           <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-            Phone Number (optional, for password recovery)
+            {isTeacherFirstLogin ? 'Phone Number (for password recovery)' : 'Phone Number (optional, for password recovery)'}
             <input
               type="tel"
+              required={isTeacherFirstLogin}
               value={phoneNumber}
               onChange={(e) => setPhoneNumber(e.target.value)}
               autoComplete="tel"

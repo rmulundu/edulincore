@@ -600,7 +600,7 @@ export default function TeacherPortal() {
                   <EmptyState
                     icon={Layers}
                     title="No teaching assignments yet"
-                    description="Ask your Headteacher or School IT Officer to map your assigned Grade + Class + Subject slots before entering marks."
+                    description="Ask your Headteacher or School IT Officer to map your assigned Grade + Class + Subject slots before entering marks. You can also click your name in the sidebar anytime to review or update your profile details."
                   />
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

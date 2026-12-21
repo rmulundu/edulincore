@@ -48,6 +48,11 @@ export function MyProfileModal({ onClose }: MyProfileModalProps) {
       setError('Enter a valid email address.');
       return;
     }
+    const cleanPhone = phoneNumber.trim();
+    if (currentUser.role === 'teacher' && cleanPhone.replace(/\D/g, '').length < 7) {
+      setError('Enter a valid phone number (used for password recovery).');
+      return;
+    }
     if (
       db.users.some(
         (u) => u.id !== currentUser.id && u.email.toLowerCase() === cleanEmail
@@ -82,6 +87,17 @@ export function MyProfileModal({ onClose }: MyProfileModalProps) {
       if (newPassword !== confirmPassword) {
         setError('New passwords do not match.');
         return;
+      }
+      if (hasExistingPassword) {
+        const sameAsCurrent = await verifyPasswordHash(
+          newPassword,
+          currentUser.passwordSalt!,
+          currentUser.passwordHash!
+        );
+        if (sameAsCurrent) {
+          setError('Choose a new password different from your current password.');
+          return;
+        }
       }
     }
 
@@ -159,6 +175,10 @@ export function MyProfileModal({ onClose }: MyProfileModalProps) {
             )}
           </div>
 
+          <div className="rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200/80 dark:border-blue-900 px-3.5 py-2.5 text-[11px] text-blue-900 dark:text-blue-200 leading-relaxed">
+            <strong>Guidance:</strong> Keep your name accurate for reports, and verify your email and phone number since they are used for sign-in and password recovery. Leave the password fields blank to keep your current password.
+          </div>
+
           <div className="space-y-3 text-xs">
             <label className="block font-semibold text-slate-700 dark:text-slate-300">
               Full Name
@@ -169,6 +189,9 @@ export function MyProfileModal({ onClose }: MyProfileModalProps) {
                 onChange={(e) => setFullName(e.target.value)}
                 className="mt-1 w-full min-h-[40px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
+              <span className="mt-1 block text-[11px] font-normal text-slate-500">
+                Shown on school records, mark sheets, and reports.
+              </span>
             </label>
 
             <label className="block font-semibold text-slate-700 dark:text-slate-300">
@@ -181,24 +204,36 @@ export function MyProfileModal({ onClose }: MyProfileModalProps) {
                 autoComplete="email"
                 className="mt-1 w-full min-h-[40px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
+              <span className="mt-1 block text-[11px] font-normal text-slate-500">
+                Used for login. If updated, sign in with this new email next time.
+              </span>
             </label>
 
             <label className="block font-semibold text-slate-700 dark:text-slate-300">
-              Phone Number
+              {currentUser.role === 'teacher' ? 'Phone Number' : 'Phone Number (optional)'}
               <input
                 type="tel"
+                required={currentUser.role === 'teacher'}
                 value={phoneNumber}
                 onChange={(e) => setPhoneNumber(e.target.value)}
                 autoComplete="tel"
                 className="mt-1 w-full min-h-[40px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
+              <span className="mt-1 block text-[11px] font-normal text-slate-500">
+                Used to verify your identity during password reset.
+              </span>
             </label>
           </div>
 
           <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3 text-xs">
-            <p className="font-bold text-slate-800 dark:text-slate-200">
-              Change Password (optional)
-            </p>
+            <div>
+              <p className="font-bold text-slate-800 dark:text-slate-200">
+                Change Password (optional)
+              </p>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Use 8+ characters mixing letters, numbers, or symbols. Avoid reusing an old password.
+              </p>
+            </div>
 
             {hasExistingPassword && (
               <label className="block font-semibold text-slate-700 dark:text-slate-300">
