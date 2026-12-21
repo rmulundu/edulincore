@@ -9,19 +9,6 @@ interface SchoolFormModalProps {
   onSaved?: (saved: School) => void;
 }
 
-const PRICING_PLANS: School['pricingPlan'][] = [
-  'Starter Promotion',
-  'First Plan',
-  'Premium',
-  'Annual Plan',
-];
-
-const PAYMENT_STATUSES: School['paymentStatus'][] = [
-  'Paid',
-  'Partially Paid',
-  'Unpaid',
-];
-
 export function SchoolFormModal({ school, onClose, onSaved }: SchoolFormModalProps) {
   const { db, upsertSchool } = useAppDatabase();
   const isEditing = Boolean(school);
@@ -31,12 +18,6 @@ export function SchoolFormModal({ school, onClose, onSaved }: SchoolFormModalPro
   const [level, setLevel] = useState<SchoolLevel>(school?.level ?? 'Combined');
   const [district, setDistrict] = useState(school?.district ?? '');
   const [province, setProvince] = useState(school?.province ?? '');
-  const [pricingPlan, setPricingPlan] = useState<School['pricingPlan']>(
-    school?.pricingPlan ?? 'First Plan'
-  );
-  const [paymentStatus, setPaymentStatus] = useState<School['paymentStatus']>(
-    school?.paymentStatus ?? 'Unpaid'
-  );
   const [complianceScore, setComplianceScore] = useState(String(school?.complianceScore ?? 100));
   const [gradeSetupDone, setGradeSetupDone] = useState(school?.gradeSetupDone ?? true);
   const [error, setError] = useState<string | null>(null);
@@ -79,8 +60,6 @@ export function SchoolFormModal({ school, onClose, onSaved }: SchoolFormModalPro
           level,
           district: cleanDistrict,
           province: cleanProvince,
-          pricingPlan,
-          paymentStatus,
           complianceScore: boundedScore,
           gradeSetupDone,
           lastSyncAt: new Date().toISOString(),
@@ -92,8 +71,6 @@ export function SchoolFormModal({ school, onClose, onSaved }: SchoolFormModalPro
           level,
           district: cleanDistrict,
           province: cleanProvince,
-          pricingPlan,
-          paymentStatus,
           complianceScore: boundedScore,
           gradeSetupDone,
           lastSyncAt: new Date().toISOString(),
@@ -189,36 +166,6 @@ export function SchoolFormModal({ school, onClose, onSaved }: SchoolFormModalPro
                 onChange={(e) => setProvince(e.target.value)}
                 className="mt-1 w-full min-h-[40px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
-            </label>
-
-            <label className="block font-semibold text-slate-700 dark:text-slate-300">
-              Pricing Plan
-              <select
-                value={pricingPlan}
-                onChange={(e) => setPricingPlan(e.target.value as School['pricingPlan'])}
-                className="mt-1 w-full min-h-[40px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
-              >
-                {PRICING_PLANS.map((plan) => (
-                  <option key={plan} value={plan}>
-                    {plan}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="block font-semibold text-slate-700 dark:text-slate-300">
-              Payment Status
-              <select
-                value={paymentStatus}
-                onChange={(e) => setPaymentStatus(e.target.value as School['paymentStatus'])}
-                className="mt-1 w-full min-h-[40px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
-              >
-                {PAYMENT_STATUSES.map((status) => (
-                  <option key={status} value={status}>
-                    {status}
-                  </option>
-                ))}
-              </select>
             </label>
 
             <label className="block font-semibold text-slate-700 dark:text-slate-300">

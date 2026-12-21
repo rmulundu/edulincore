@@ -135,21 +135,9 @@ export function SchoolDetailsModal({
           {/* Institution Metadata */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs border-t border-b border-slate-100 dark:border-slate-800 py-3.5">
             <div>
-              <p className="text-slate-500">Pricing Plan</p>
-              <p className="font-semibold mt-0.5">{school.pricingPlan}</p>
-            </div>
-            <div>
-              <p className="text-slate-500">Payment</p>
-              <p
-                className={`font-semibold mt-0.5 ${
-                  school.paymentStatus === 'Paid'
-                    ? 'text-emerald-700 dark:text-emerald-400'
-                    : school.paymentStatus === 'Partially Paid'
-                    ? 'text-amber-700 dark:text-amber-400'
-                    : 'text-red-700 dark:text-red-400'
-                }`}
-              >
-                {school.paymentStatus}
+              <p className="text-slate-500">Access</p>
+              <p className="font-semibold text-emerald-700 dark:text-emerald-400 mt-0.5">
+                Free of Charge
               </p>
             </div>
             <div>
@@ -157,6 +145,10 @@ export function SchoolDetailsModal({
               <p className="font-semibold mt-0.5">
                 {school.gradeSetupDone ? 'Complete' : 'Pending'}
               </p>
+            </div>
+            <div>
+              <p className="text-slate-500">Sync Status</p>
+              <p className="font-semibold mt-0.5">{school.syncStatus}</p>
             </div>
             <div>
               <p className="text-slate-500">Last Updated</p>

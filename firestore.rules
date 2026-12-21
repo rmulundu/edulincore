@@ -130,13 +130,13 @@ service cloud.firestore {
     function isValidSchool(data) {
       return data.keys().hasAll([
           'id', 'code', 'name', 'level', 'district', 'province',
-          'pricingPlan', 'paymentStatus', 'complianceScore',
+          'complianceScore',
           'gradeSetupDone', 'lastSyncAt', 'syncStatus',
           'studentCount', 'teacherCount', 'updatedAt'
         ])
         && data.keys().hasOnly([
           'id', 'code', 'name', 'level', 'district', 'province',
-          'pricingPlan', 'paymentStatus', 'complianceScore',
+          'complianceScore',
           'gradeSetupDone', 'lastSyncAt', 'syncStatus',
           'studentCount', 'teacherCount', 'updatedAt'
         ])
@@ -146,8 +146,6 @@ service cloud.firestore {
         && data.level in ['Primary', 'Secondary', 'Combined']
         && data.district is string && data.district.size() >= 1 && data.district.size() <= 80
         && data.province is string && data.province.size() >= 1 && data.province.size() <= 60
-        && data.pricingPlan in ['Starter Promotion', 'First Plan', 'Premium', 'Annual Plan']
-        && data.paymentStatus in ['Paid', 'Partially Paid', 'Unpaid']
         && data.complianceScore is number && data.complianceScore >= 0 && data.complianceScore <= 100
         && data.gradeSetupDone is bool
         && data.lastSyncAt is string && data.lastSyncAt.size() <= 40
@@ -399,7 +397,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'code', 'name', 'level', 'district', 'province',
-            'pricingPlan', 'paymentStatus', 'complianceScore',
+            'complianceScore',
             'gradeSetupDone', 'lastSyncAt', 'syncStatus',
             'studentCount', 'teacherCount', 'updatedAt'
           ]);

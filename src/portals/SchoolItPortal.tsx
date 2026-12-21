@@ -8,8 +8,6 @@ import {
   RefreshCw,
   Database,
   Download,
-  Wallet,
-  Send,
   Trash2,
   Search,
   AlertTriangle,
@@ -96,13 +94,6 @@ export default function SchoolItPortal() {
   const [confirmCsvImportOpen, setConfirmCsvImportOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<UserAccount | null>(null);
   const [pendingDeleteUser, setPendingDeleteUser] = useState<UserAccount | null>(null);
-
-  // Payment Evidence form state
-  const [invoiceType, setInvoiceType] = useState('General payment');
-  const [paymentAmount, setPaymentAmount] = useState('');
-  const [paymentRef, setPaymentRef] = useState('');
-  const [paymentDate, setPaymentDate] = useState('2026-12-18');
-  const [paymentNotes, setPaymentNotes] = useState('');
 
   // New Student Admission form state
   const [stuNumber, setStuNumber] = useState('');
@@ -204,25 +195,6 @@ export default function SchoolItPortal() {
 
     return { valid, errors, duplicateCount };
   }, [parsedCsv.rows, db.students, schoolId]);
-
-  const handlePaymentEvidenceSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const amt = Number(paymentAmount);
-    if (!Number.isFinite(amt) || amt <= 0 || !paymentRef.trim()) {
-      notify('Enter a valid positive payment amount and transaction reference.', 'warning');
-      return;
-    }
-    if (school) {
-      upsertSchool({
-        ...school,
-        paymentStatus: 'Paid',
-      });
-    }
-    notify(`Payment evidence (${paymentRef.trim()}) submitted for verification.`, 'success');
-    setPaymentAmount('');
-    setPaymentRef('');
-    setPaymentNotes('');
-  };
 
   const generateNextStudentNumber = () => {
     const existingNums = new Set(db.students.map((s) => s.studentNumber.trim().toLowerCase()));
@@ -586,145 +558,18 @@ export default function SchoolItPortal() {
               </SectionCard>
             </div>
 
-            {/* School Account & Billing */}
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-400 flex items-center justify-center">
-                  <Wallet className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">School Account</h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Current plan and payment information
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <span
-                  className={`px-2.5 py-1 rounded-md text-xs font-bold ${
-                    school?.paymentStatus === 'Paid'
-                      ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400'
-                      : 'bg-red-50 dark:bg-red-950/60 text-red-700 dark:text-red-400'
-                  }`}
-                >
-                  {school?.paymentStatus ?? 'Unpaid'}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => document.getElementById('payment-evidence-form')?.scrollIntoView({ behavior: 'smooth' })}
-                  className="min-h-[36px] px-3.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold"
-                >
-                  Make Payment
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-              <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">AMOUNT DUE</p>
-                <p className="text-lg font-extrabold font-mono-num mt-1">K150.00</p>
-              </div>
-              <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">AMOUNT PAID</p>
-                <p className="text-lg font-extrabold font-mono-num mt-1">
-                  {school?.paymentStatus === 'Paid' ? 'K150.00' : 'K0.00'}
-                </p>
-              </div>
-              <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">OUTSTANDING BALANCE</p>
-                <p className="text-lg font-extrabold font-mono-num text-red-600 dark:text-red-400 mt-1">
-                  {school?.paymentStatus === 'Paid' ? 'K0.00' : 'K150.00'}
-                </p>
-              </div>
-              <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">CURRENT PLAN</p>
-                <p className="text-base font-extrabold mt-1">{school?.pricingPlan ?? 'Starter Promotion'}</p>
-              </div>
-            </div>
-
-            <p className="text-xs text-slate-600 dark:text-slate-400">
-              <strong className="text-slate-800 dark:text-slate-200">Plan Charge:</strong> K150.00 ·{' '}
-              <strong className="text-slate-800 dark:text-slate-200">Plan Code:</strong> starter_promotion ·{' '}
-              <strong className="text-slate-800 dark:text-slate-200">Billing:</strong> Term ·{' '}
-              <strong className="text-slate-800 dark:text-slate-200">Last Payment:</strong> 14 Sep 2026
-            </p>
-
-            <form
-              id="payment-evidence-form"
-              onSubmit={handlePaymentEvidenceSubmit}
-              className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3"
-            >
+            {/* Free Access Notice */}
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
               <div>
-                <h4 className="text-xs font-bold text-slate-900 dark:text-white">Submit Payment Evidence</h4>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Record a transaction so an administrator can verify it against the school account.
+                <h3 className="font-semibold text-slate-900 dark:text-white">School Platform Access</h3>
+                <p className="text-slate-500 dark:text-slate-400">
+                  Edulincore is free of charge for all registered schools until further notice.
                 </p>
               </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-                <label className="block font-semibold text-slate-700 dark:text-slate-300">
-                  Invoice
-                  <select
-                    value={invoiceType}
-                    onChange={(e) => setInvoiceType(e.target.value)}
-                    className="mt-1 w-full min-h-[38px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                  >
-                    <option value="General payment">General payment</option>
-                    <option value="Term 2 Subscription">Term 2 Subscription</option>
-                  </select>
-                </label>
-                <label className="block font-semibold text-slate-700 dark:text-slate-300">
-                  Amount
-                  <input
-                    type="number"
-                    value={paymentAmount}
-                    onChange={(e) => setPaymentAmount(e.target.value)}
-                    placeholder="150.00"
-                    className="mt-1 w-full min-h-[38px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
-                  />
-                </label>
-                <label className="block font-semibold text-slate-700 dark:text-slate-300">
-                  Transaction Reference
-                  <input
-                    type="text"
-                    value={paymentRef}
-                    onChange={(e) => setPaymentRef(e.target.value)}
-                    placeholder="MM-2026-8841"
-                    className="mt-1 w-full min-h-[38px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
-                  />
-                </label>
-                <label className="block font-semibold text-slate-700 dark:text-slate-300">
-                  Payment Date
-                  <input
-                    type="date"
-                    value={paymentDate}
-                    onChange={(e) => setPaymentDate(e.target.value)}
-                    className="mt-1 w-full min-h-[38px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
-                  />
-                </label>
-              </div>
-
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Message or Notes
-                <textarea
-                  rows={2}
-                  value={paymentNotes}
-                  onChange={(e) => setPaymentNotes(e.target.value)}
-                  placeholder="Optional payment details"
-                  className="mt-1 w-full p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
-                />
-              </label>
-
-              <button
-                type="submit"
-                className="inline-flex items-center gap-2 min-h-[40px] px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold"
-              >
-                <Send className="w-3.5 h-3.5" />
-                Submit for Verification
-              </button>
-            </form>
-          </div>
+              <span className="font-semibold text-emerald-700 dark:text-emerald-400 whitespace-nowrap shrink-0">
+                Free of Charge
+              </span>
+            </div>
         </div>
         );
       })()}

@@ -99,8 +99,6 @@
         "level": { "type": "string", "enum": ["Primary", "Secondary", "Combined"] },
         "district": { "type": "string", "minLength": 1, "maxLength": 80 },
         "province": { "type": "string", "minLength": 1, "maxLength": 60 },
-        "pricingPlan": { "type": "string", "enum": ["Starter Promotion", "First Plan", "Premium", "Annual Plan"] },
-        "paymentStatus": { "type": "string", "enum": ["Paid", "Partially Paid", "Unpaid"] },
         "complianceScore": { "type": "number" },
         "gradeSetupDone": { "type": "boolean" },
         "lastSyncAt": { "type": "string", "maxLength": 40 },
@@ -109,7 +107,7 @@
         "teacherCount": { "type": "number" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "code", "name", "level", "district", "province", "pricingPlan", "paymentStatus", "complianceScore", "gradeSetupDone", "lastSyncAt", "syncStatus", "studentCount", "teacherCount", "updatedAt"]
+      "required": ["id", "code", "name", "level", "district", "province", "complianceScore", "gradeSetupDone", "lastSyncAt", "syncStatus", "studentCount", "teacherCount", "updatedAt"]
     },
     "DirectoryUser": {
       "title": "DirectoryUser",

@@ -780,7 +780,7 @@ export default function SystemAdminPortal() {
                       <th className="py-2.5 pr-3 font-semibold">School & EMIS</th>
                       <th className="py-2.5 px-3 font-semibold">Location</th>
                       <th className="py-2.5 px-3 font-semibold">Leadership</th>
-                      <th className="py-2.5 px-3 font-semibold">Plan & Status</th>
+                      <th className="py-2.5 px-3 font-semibold">Compliance & Sync</th>
                       <th className="py-2.5 pl-3 font-semibold text-right">Actions</th>
                     </tr>
                   </thead>
@@ -812,17 +812,17 @@ export default function SystemAdminPortal() {
                             </p>
                           </td>
                           <td className="py-3 px-3">
-                            <p className="font-medium">{s.pricingPlan}</p>
+                            <p className="font-medium font-mono-num">{s.complianceScore}%</p>
                             <span
                               className={`text-[11px] font-semibold ${
-                                s.paymentStatus === 'Paid'
+                                s.syncStatus === 'Synced'
                                   ? 'text-emerald-700 dark:text-emerald-400'
-                                  : s.paymentStatus === 'Partially Paid'
+                                  : s.syncStatus === 'Pending Queue'
                                   ? 'text-amber-700 dark:text-amber-400'
                                   : 'text-red-700 dark:text-red-400'
                               }`}
                             >
-                              {s.paymentStatus}
+                              {s.syncStatus}
                             </span>
                           </td>
                           <td className="py-3 pl-3 text-right">

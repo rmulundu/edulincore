@@ -78,8 +78,6 @@ export interface School {
   level: SchoolLevel;
   district: string;
   province: string;
-  pricingPlan: 'Starter Promotion' | 'First Plan' | 'Premium' | 'Annual Plan';
-  paymentStatus: 'Paid' | 'Partially Paid' | 'Unpaid';
   complianceScore: number;
   gradeSetupDone: boolean;
   lastSyncAt: string;
