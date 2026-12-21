@@ -46,6 +46,7 @@ import {
   removeDirectoryUser,
   removeMarksBatch,
   removeStudentWithMarks,
+  resetCloudWorkspaceToDefaults,
   subscribeWorkspace,
   syncAuditLog,
   syncCalendar,
@@ -110,12 +111,18 @@ interface AppContextValue {
     severity?: AuditLogEntry['severity'],
     actorOverride?: { name: string; role: UserRole }
   ) => void;
+  issueTemporaryPasswordReset: (params: {
+    userId: string;
+    passwordSalt: string;
+    passwordHash: string;
+  }) => UserAccount | null;
   completeOtpPasswordReset: (params: {
     userId: string;
     passwordSalt: string;
     passwordHash: string;
     challengeId: string;
     gatewayDelivered: boolean;
+    auditDetails?: string;
   }) => UserAccount | null;
   deleteUser: (userId: string) => void;
   bulkUpdateUsers: (users: UserAccount[], auditAction?: string, auditDetails?: string) => Promise<void>;
@@ -138,6 +145,7 @@ interface AppContextValue {
   createSnapshot: (scope: 'global' | 'school', label: string, schoolId?: number, type?: 'manual' | 'scheduled') => BackupSnapshot;
   restoreFromSnapshotJson: (rawJson: string, expectedChecksum?: string) => { ok: boolean; message: string };
   resetDemoData: () => void;
+  resetWorkspaceToDefaults: () => Promise<{ ok: boolean; cloudCleared: boolean; deletedCount: number }>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -852,6 +860,49 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [commitDb, currentUser, runCloudTask]
   );
 
+  const issueTemporaryPasswordReset = useCallback(
+    ({
+      userId,
+      passwordSalt,
+      passwordHash,
+    }: {
+      userId: string;
+      passwordSalt: string;
+      passwordHash: string;
+    }): UserAccount | null => {
+      const target = dbRef.current.users.find((u) => u.id === userId && u.active);
+      if (!target) return null;
+
+      const updated: UserAccount = {
+        ...target,
+        passwordSalt,
+        passwordHash,
+        mustChangePassword: true,
+      };
+      const entry = makeAuditEntry(
+        target.fullName,
+        target.role,
+        'TEMP_PASSWORD_ISSUED',
+        target.email,
+        'Confirmed identity and reset account to a short-time system-generated password.',
+        'warning'
+      );
+      commitDb((prev) => ({
+        ...prev,
+        users: prev.users.map((u) => (u.id === target.id ? updated : u)),
+        auditLogs: [entry, ...prev.auditLogs].slice(0, 120),
+      }));
+      runCloudTask(async (uid) => {
+        await syncDirectoryUser(uid, updated);
+        await syncAuditLog(uid, entry);
+      });
+      clearSavedSession();
+      setActiveUserId(null);
+      return updated;
+    },
+    [commitDb, runCloudTask]
+  );
+
   const completeOtpPasswordReset = useCallback(
     ({
       userId,
@@ -859,12 +910,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       passwordHash,
       challengeId,
       gatewayDelivered,
+      auditDetails,
     }: {
       userId: string;
       passwordSalt: string;
       passwordHash: string;
       challengeId: string;
       gatewayDelivered: boolean;
+      auditDetails?: string;
     }): UserAccount | null => {
       const target = dbRef.current.users.find((u) => u.id === userId && u.active);
       if (!target) return null;
@@ -872,7 +925,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (!gatewayDelivered) {
         const consumed = consumeVerifiedOtpChallenge(userId, challengeId);
         if (!consumed) {
-          notify('OTP verification expired. Please request a new code.', 'error');
+          notify('Reset verification expired. Please start again.', 'error');
           return null;
         }
       }
@@ -888,7 +941,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         target.role,
         'PASSWORD_RESET_COMPLETED',
         target.email,
-        'Completed password reset via verified 6-digit OTP.',
+        auditDetails ?? 'Completed password reset via verified 6-digit OTP.',
         'warning'
       );
       commitDb((prev) => ({
@@ -1398,8 +1451,64 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const resetDemoData = useCallback(() => {
     const fresh = resetDatabaseToSeed();
     setDb(fresh);
-    notify('Workspace reset to default verified Zambian school dataset.', 'info');
+    notify('Workspace reset to clean defaults with default System Admin account.', 'info');
   }, [notify]);
+
+  const resetWorkspaceToDefaults = useCallback(async (): Promise<{
+    ok: boolean;
+    cloudCleared: boolean;
+    deletedCount: number;
+  }> => {
+    const fresh = resetDatabaseToSeed();
+    const auditEntry = makeAuditEntry(
+      currentUser?.fullName ?? 'System Administrator',
+      currentUser?.role ?? 'system_admin',
+      'WORKSPACE_RESET_TO_DEFAULTS',
+      'All Accounts & Schools',
+      'Cleared accounts, schools, learners, classes, and marks. Restored default System Admin account.',
+      'critical'
+    );
+    const nextState: AppDatabaseState = {
+      ...fresh,
+      auditLogs: [auditEntry],
+    };
+
+    let cloudCleared = false;
+    let deletedCount = 0;
+
+    if (firebaseUser && firebaseUser.emailVerified && isOnline) {
+      setCloudBusy(true);
+      setCloudSyncState('connecting');
+      try {
+        await ensureWorkspace(firebaseUser);
+        const result = await resetCloudWorkspaceToDefaults(firebaseUser.uid, fresh, auditEntry);
+        deletedCount = result.deletedCount;
+        cloudCleared = true;
+        setCloudSeeded(true);
+        setCloudSyncState('synced');
+      } catch {
+        setCloudSyncState('error');
+        notify('Local data cleared, but cloud reset failed. Reconnect Google Cloud Sync and retry.', 'warning');
+      } finally {
+        setCloudBusy(false);
+      }
+    }
+
+    saveDatabase(nextState);
+    setDb(nextState);
+    clearSavedSession();
+    setInactivitySecondsLeft(null);
+    setActiveUserId(null);
+    setPortalHash(getPortalHashForRole('system_admin'));
+
+    notify(
+      cloudCleared
+        ? `Cleared ${deletedCount} cloud record(s) and local data. Sign in as admin@edulincore.com.`
+        : 'All local accounts and records cleared. Sign in as admin@edulincore.com.',
+      'success'
+    );
+    return { ok: true, cloudCleared, deletedCount };
+  }, [currentUser, firebaseUser, isOnline, notify]);
 
   const value: AppContextValue = {
     db,
@@ -1429,6 +1538,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     updateOwnProfile,
     sendFirebaseResetEmail,
     recordAuditEvent,
+    issueTemporaryPasswordReset,
     completeOtpPasswordReset,
     deleteUser,
     bulkUpdateUsers,
@@ -1444,6 +1554,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     createSnapshot,
     restoreFromSnapshotJson,
     resetDemoData,
+    resetWorkspaceToDefaults,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

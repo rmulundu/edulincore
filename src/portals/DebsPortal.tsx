@@ -20,6 +20,7 @@ import {
   HorizontalBarChart,
   StackedDistributionBar,
 } from '../components/Charts';
+import { DashboardHeader, EmptyState } from '../components/DashboardPrimitives';
 import { useAppDatabase } from '../hooks/useAppDatabase';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import type { EducationTrack, SchoolExamStat, SubjectExamStat } from '../types';
@@ -158,10 +159,10 @@ function formatPct(val: number | null): string {
 export default function DebsPortal() {
   const { db, currentUser, updateModeration, notify } = useAppDatabase();
   const [activeTab, setActiveTab] = useState('district_analysis');
-  const [districtFilter, setDistrictFilter] = useState(currentUser?.district ?? 'Mansa');
+  const [districtFilter, setDistrictFilter] = useState(currentUser?.district ?? 'All');
   const [trackFilter, setTrackFilter] = useState<'all' | EducationTrack>('all');
   const [curriculumFilter, setCurriculumFilter] = useState<'all' | CurriculumFramework>('all');
-  const [termFilter, setTermFilter] = useState<'Term 1' | 'Term 2' | 'Term 3'>('Term 2');
+  const [termFilter, setTermFilter] = useState<'Term 1' | 'Term 2' | 'Term 3'>(db.calendar.currentTerm);
   const [consolidatedSearch, setConsolidatedSearch] = useState('');
   const debouncedConsolidatedSearch = useDebouncedValue(consolidatedSearch, 180);
   const [rankSort, setRankSort] = useState<RankSortKey>('passRate');
@@ -713,117 +714,124 @@ export default function DebsPortal() {
       portalSubtitle="District Examination Analysis Workbook, Rankings, Subject Breakdown & Moderation"
     >
       <div className="space-y-6">
-        {/* Global Workbook Filter & Export Toolbar */}
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3">
-            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 flex items-center gap-2">
-              District
-              <select
-                value={districtFilter}
-                onChange={(e) => {
-                  setDistrictFilter(e.target.value);
-                  setSubjectSchoolFilter('all');
-                }}
-                className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-900 dark:text-slate-100"
+        <DashboardHeader
+          scopeLabel={districtFilter === 'All' ? 'District Education Tier' : `${districtFilter} District`}
+          metaText={`${termFilter} · ${db.calendar.academicYear}`}
+          title="District Examination & Moderation Dashboard"
+          subtitle="Review district pass rates, gender parity, CBC & OBC cohort breakdowns, subject gaps, and moderation submissions."
+          actions={
+            <>
+              <button
+                type="button"
+                disabled={filteredSchoolStats.length === 0}
+                onClick={exportConsolidatedCsv}
+                className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
               >
-                {districts.map((d) => (
-                  <option key={d} value={d}>
-                    {d === 'All' ? 'All Districts' : `${d} District`}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 flex items-center gap-2">
-              Level
-              <select
-                value={trackFilter}
-                onChange={(e) => setTrackFilter(e.target.value as 'all' | EducationTrack)}
-                className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-900 dark:text-slate-100"
+                <Download className="w-4 h-4" />
+                Consolidated CSV
+              </button>
+              <button
+                type="button"
+                disabled={aggregatedSubjects.length === 0}
+                onClick={exportSubjectAnalysisCsv}
+                className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
               >
-                <option value="all">Primary & Secondary</option>
-                <option value="primary">Primary (CBC G1–6 · OBC G1–7)</option>
-                <option value="secondary">Secondary (CBC Forms 1–6 · OBC G10–12)</option>
-              </select>
-            </label>
+                <Download className="w-4 h-4" />
+                Subjects CSV
+              </button>
+            </>
+          }
+        />
 
-            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 flex items-center gap-2">
-              Curriculum
-              <select
-                value={curriculumFilter}
-                onChange={(e) => setCurriculumFilter(e.target.value as 'all' | CurriculumFramework)}
-                className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-900 dark:text-slate-100"
-              >
-                <option value="all">All Curricula (OBC & CBC)</option>
-                <option value="cbc">CBC (Forms 1–6 · G1–6)</option>
-                <option value="obc">OBC (Grades 10–12 · G7)</option>
-              </select>
-            </label>
-
-            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 flex items-center gap-2">
-              Term
-              <select
-                value={termFilter}
-                onChange={(e) => setTermFilter(e.target.value as 'Term 1' | 'Term 2' | 'Term 3')}
-                className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-900 dark:text-slate-100"
-              >
-                <option value="Term 2">Term 2 (2026)</option>
-                <option value="Term 1">Term 1 (2026)</option>
-                <option value="Term 3">Term 3 (2026)</option>
-              </select>
-            </label>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={exportConsolidatedCsv}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 transition-colors"
+        {/* Global Workbook Filter Toolbar */}
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 flex flex-wrap items-center gap-3">
+          <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 flex items-center gap-2">
+            District
+            <select
+              value={districtFilter}
+              onChange={(e) => {
+                setDistrictFilter(e.target.value);
+                setSubjectSchoolFilter('all');
+              }}
+              className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-900 dark:text-slate-100"
             >
-              <Download className="w-4 h-4" />
-              Export Consolidated CSV
-            </button>
-            <button
-              type="button"
-              onClick={exportSubjectAnalysisCsv}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
+              {districts.map((d) => (
+                <option key={d} value={d}>
+                  {d === 'All' ? 'All Districts' : `${d} District`}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 flex items-center gap-2">
+            Level
+            <select
+              value={trackFilter}
+              onChange={(e) => setTrackFilter(e.target.value as 'all' | EducationTrack)}
+              className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-900 dark:text-slate-100"
             >
-              <Download className="w-4 h-4" />
-              Export Subjects CSV
-            </button>
-          </div>
+              <option value="all">Primary & Secondary</option>
+              <option value="primary">Primary (CBC G1–6 · OBC G1–7)</option>
+              <option value="secondary">Secondary (CBC Forms 1–6 · OBC G10–12)</option>
+            </select>
+          </label>
+
+          <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 flex items-center gap-2">
+            Curriculum
+            <select
+              value={curriculumFilter}
+              onChange={(e) => setCurriculumFilter(e.target.value as 'all' | CurriculumFramework)}
+              className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-900 dark:text-slate-100"
+            >
+              <option value="all">All Curricula (OBC & CBC)</option>
+              <option value="cbc">CBC (Forms 1–6 · G1–6)</option>
+              <option value="obc">OBC (Grades 10–12 · G7)</option>
+            </select>
+          </label>
+
+          <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 flex items-center gap-2">
+            Term
+            <select
+              value={termFilter}
+              onChange={(e) => setTermFilter(e.target.value as 'Term 1' | 'Term 2' | 'Term 3')}
+              className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-900 dark:text-slate-100"
+            >
+              <option value="Term 1">Term 1 ({db.calendar.academicYear})</option>
+              <option value="Term 2">Term 2 ({db.calendar.academicYear})</option>
+              <option value="Term 3">Term 3 ({db.calendar.academicYear})</option>
+            </select>
+          </label>
         </div>
 
-        {/* Empty Term Notice */}
+        {/* Empty State */}
         {filteredSchoolStats.length === 0 && activeTab !== 'moderation' && (
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center space-y-3">
-            <p className="text-sm font-bold text-slate-900 dark:text-white">
-              No examination analysis records found for {districtFilter} ({termFilter})
-            </p>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Moderated Term 2 examination batches are loaded across Mansa, Chembe, Choma, Mafinga, and Mufulira (including OBC Grades 7–12 and CBC Form 1).
-            </p>
-            <div className="flex flex-wrap items-center justify-center gap-2">
-              {curriculumFilter !== 'all' && (
-                <button
-                  type="button"
-                  onClick={() => setCurriculumFilter('all')}
-                  className="inline-flex items-center gap-1.5 min-h-[38px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-700"
-                >
-                  Show All Curricula (OBC & CBC)
-                </button>
-              )}
-              {termFilter !== 'Term 2' && (
-                <button
-                  type="button"
-                  onClick={() => setTermFilter('Term 2')}
-                  className="inline-flex items-center gap-1.5 min-h-[38px] px-4 rounded-xl bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800"
-                >
-                  Switch to Term 2 Workbook
-                </button>
-              )}
-            </div>
-          </div>
+          <EmptyState
+            icon={BarChart3}
+            title={`No examination records for ${districtFilter === 'All' ? 'any district' : `${districtFilter} District`} (${termFilter})`}
+            description="Once registered schools upload and submit moderated examination batches, pass-rate analytics, gender parity tables, rankings, and subject breakdowns will appear here."
+            secondaryAction={
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {curriculumFilter !== 'all' && (
+                  <button
+                    type="button"
+                    onClick={() => setCurriculumFilter('all')}
+                    className="min-h-[38px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-700"
+                  >
+                    Show All Curricula
+                  </button>
+                )}
+                {districtFilter !== 'All' && (
+                  <button
+                    type="button"
+                    onClick={() => setDistrictFilter('All')}
+                    className="min-h-[38px] px-4 rounded-xl bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800"
+                  >
+                    View All Districts
+                  </button>
+                )}
+              </div>
+            }
+          />
         )}
 
         {/* 1. DISTRICT ANALYSIS */}
@@ -1757,7 +1765,7 @@ export default function DebsPortal() {
 
             {aggregatedSubjects.length === 0 ? (
               <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center text-xs text-slate-500 dark:text-slate-400">
-                No granular subject breakdown uploaded for this filter scope yet. Select Mansa District to inspect full subject analytics.
+                No granular subject breakdown uploaded for this filter scope yet. Subject analytics appear automatically once school examination data or marks are recorded.
               </div>
             ) : (
               <>

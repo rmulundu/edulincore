@@ -1,96 +1,35 @@
 import type { AppDatabaseState } from '../types';
 import { createSeedDatabase } from './seedData';
-import {
-  DEFAULT_ADMIN_EMAIL,
-  INITIAL_ADMIN_PASSWORD_HASH,
-  INITIAL_ADMIN_SALT,
-} from '../utils/passwordUtils';
 
-const DB_STORAGE_KEY = 'edulincore_enterprise_db_v1';
+const DB_STORAGE_KEY = 'edulincore_enterprise_db_v2';
+const LEGACY_DB_STORAGE_KEY = 'edulincore_enterprise_db_v1';
+const LEGACY_OTP_STORAGE_KEY = 'edulincore_otp_challenges_v1';
 
-const LEGACY_DEMO_USER_IDS = new Set([
-  'usr_prov_1',
-  'usr_debs_1',
-  'usr_it_5',
-  'usr_tch_30',
-  'usr_tch_32',
-  'usr_stu_1',
-  'usr_stu_3',
-  'usr_par_1',
-]);
+function ensureAdminAccountPresent(state: AppDatabaseState): {
+  state: AppDatabaseState;
+  changed: boolean;
+} {
+  const hasAdmin = state.users.some((u) => u.role === 'system_admin' && u.active);
+  if (hasAdmin) {
+    return { state, changed: false };
+  }
+  const freshAdmin = createSeedDatabase().users[0];
+  return {
+    state: {
+      ...state,
+      users: [freshAdmin, ...state.users],
+    },
+    changed: true,
+  };
+}
 
-function migrateAdminSecurityDefaults(state: AppDatabaseState): { state: AppDatabaseState; changed: boolean } {
-  let changed = false;
-
-  const filteredUsers = state.users.filter((u) => {
-    if (LEGACY_DEMO_USER_IDS.has(u.id)) {
-      changed = true;
-      return false;
-    }
-    return true;
-  });
-
-  const users = filteredUsers.map((u) => {
-    if (u.role === 'system_admin' && !u.passwordHash && u.mustChangePassword === undefined) {
-      changed = true;
-      return {
-        ...u,
-        email: u.email || DEFAULT_ADMIN_EMAIL,
-        passwordSalt: INITIAL_ADMIN_SALT,
-        passwordHash: INITIAL_ADMIN_PASSWORD_HASH,
-        mustChangePassword: true,
-      };
-    }
-    return u;
-  });
-
-  const classMappings = state.classMappings.map((cm) => {
-    if (cm.classTeacherId && LEGACY_DEMO_USER_IDS.has(cm.classTeacherId)) {
-      changed = true;
-      const { classTeacherId: _removed, ...rest } = cm;
-      return rest;
-    }
-    return cm;
-  });
-
-  const teacherAssignments = state.teacherAssignments.filter((ta) => {
-    if (LEGACY_DEMO_USER_IDS.has(ta.teacherId)) {
-      changed = true;
-      return false;
-    }
-    return true;
-  });
-
-  const students = state.students.map((st) => {
-    if (st.parentId && LEGACY_DEMO_USER_IDS.has(st.parentId)) {
-      changed = true;
-      const { parentId: _removed, ...rest } = st;
-      return rest;
-    }
-    return st;
-  });
-
-  const messages = state.messages.filter((msg) => {
-    if (LEGACY_DEMO_USER_IDS.has(msg.parentId) || LEGACY_DEMO_USER_IDS.has(msg.teacherId)) {
-      changed = true;
-      return false;
-    }
-    return true;
-  });
-
-  return changed
-    ? {
-        state: {
-          ...state,
-          users,
-          classMappings,
-          teacherAssignments,
-          students,
-          messages,
-        },
-        changed: true,
-      }
-    : { state, changed: false };
+function clearLegacyBrowserKeys(): void {
+  try {
+    localStorage.removeItem(LEGACY_DB_STORAGE_KEY);
+    localStorage.removeItem(LEGACY_OTP_STORAGE_KEY);
+  } catch {
+    // Ignore storage failures
+  }
 }
 
 export function loadDatabase(): AppDatabaseState {
@@ -98,33 +37,27 @@ export function loadDatabase(): AppDatabaseState {
     const raw = localStorage.getItem(DB_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as AppDatabaseState;
-      if (parsed && typeof parsed.version === 'number' && Array.isArray(parsed.schools)) {
-        let current = parsed;
-        let dirty = false;
-        if (!Array.isArray(parsed.schoolExamStats) || !Array.isArray(parsed.subjectExamStats)) {
-          const seeded = createSeedDatabase();
-          current = {
-            ...current,
-            schools: seeded.schools,
-            schoolExamStats: seeded.schoolExamStats,
-            subjectExamStats: seeded.subjectExamStats,
-          };
-          dirty = true;
+      if (parsed && typeof parsed.version === 'number' && parsed.version >= 2 && Array.isArray(parsed.schools)) {
+        const current: AppDatabaseState = {
+          ...parsed,
+          schoolExamStats: Array.isArray(parsed.schoolExamStats) ? parsed.schoolExamStats : [],
+          subjectExamStats: Array.isArray(parsed.subjectExamStats) ? parsed.subjectExamStats : [],
+          teacherAssignments: Array.isArray(parsed.teacherAssignments) ? parsed.teacherAssignments : [],
+          backups: Array.isArray(parsed.backups) ? parsed.backups : [],
+        };
+        const checked = ensureAdminAccountPresent(current);
+        if (checked.changed) {
+          saveDatabase(checked.state);
         }
-        const migrated = migrateAdminSecurityDefaults(current);
-        if (migrated.changed) {
-          current = migrated.state;
-          dirty = true;
-        }
-        if (dirty) {
-          saveDatabase(current);
-        }
-        return current;
+        return checked.state;
       }
     }
   } catch {
     // Fallback to clean seed if storage is unavailable or corrupted
   }
+  // Migrating from v1 to v2 clears old accounts, stale OTP challenges, and stale sessions
+  clearLegacyBrowserKeys();
+  clearSavedSession();
   const seeded = createSeedDatabase();
   saveDatabase(seeded);
   return seeded;
@@ -144,6 +77,12 @@ export function saveDatabase(state: AppDatabaseState): { ok: boolean; error?: st
 }
 
 export function resetDatabaseToSeed(): AppDatabaseState {
+  clearLegacyBrowserKeys();
+  try {
+    localStorage.removeItem(LEGACY_OTP_STORAGE_KEY);
+  } catch {
+    // Ignore
+  }
   const seeded = createSeedDatabase();
   saveDatabase(seeded);
   return seeded;

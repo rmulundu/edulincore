@@ -4,6 +4,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   query,
@@ -845,4 +846,81 @@ export async function syncAuditLog(ownerUid: string, entry: AuditLogEntry): Prom
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
+}
+
+/**
+ * Deletes all non-immutable workspace documents (directory, schools, classMappings,
+ * students, marks, moderations, messages) and writes the clean default System Admin
+ * account and academic calendar. Immutable auditLogs remain preserved per firestore.rules.
+ */
+export async function resetCloudWorkspaceToDefaults(
+  ownerUid: string,
+  freshState: AppDatabaseState,
+  auditEntry: AuditLogEntry
+): Promise<{ deletedCount: number }> {
+  const collectionsToClear = [
+    'directory',
+    'schools',
+    'classMappings',
+    'students',
+    'marks',
+    'moderations',
+    'messages',
+  ] as const;
+
+  let deletedCount = 0;
+
+  for (const colName of collectionsToClear) {
+    const colRef = collection(db, 'workspaces', ownerUid, colName);
+    const snap = await getDocs(query(colRef, limit(500)));
+    if (snap.empty) continue;
+    const docs = snap.docs;
+    for (let i = 0; i < docs.length; i += 350) {
+      const slice = docs.slice(i, i + 350);
+      const batch = writeBatch(db);
+      for (const d of slice) {
+        batch.delete(d.ref);
+      }
+      try {
+        await batch.commit();
+        deletedCount += slice.length;
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, `workspaces/${ownerUid}/${colName}`);
+      }
+    }
+  }
+
+  const ops: BatchWriteOp[] = [
+    {
+      path: `workspaces/${ownerUid}/settings/calendar`,
+      docRef: doc(db, 'workspaces', ownerUid, 'settings', 'calendar'),
+      data: toCalendarPayload(freshState.calendar),
+    },
+    ...freshState.users.map((user) => {
+      const id = ensureValidDocId(user.id);
+      return {
+        path: `workspaces/${ownerUid}/directory/${id}`,
+        docRef: doc(db, 'workspaces', ownerUid, 'directory', id),
+        data: toDirectoryUserPayload(user),
+      };
+    }),
+    {
+      path: `workspaces/${ownerUid}/auditLogs/${ensureValidDocId(auditEntry.id)}`,
+      docRef: doc(db, 'workspaces', ownerUid, 'auditLogs', ensureValidDocId(auditEntry.id)),
+      data: toAuditLogPayload(auditEntry),
+    },
+  ];
+
+  await commitInChunks(ops);
+
+  try {
+    await updateDoc(doc(db, 'workspaces', ownerUid), {
+      seeded: true,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `workspaces/${ownerUid}`);
+  }
+
+  return { deletedCount };
 }

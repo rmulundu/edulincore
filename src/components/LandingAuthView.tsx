@@ -2,20 +2,16 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   ArrowLeft,
-  CheckCircle2,
-  Compass,
+  ChevronDown,
+  ChevronRight,
   Eye,
   EyeOff,
-  History,
+  Mail,
   Menu,
   Moon,
-  ShieldCheck,
-  Sun,
   Phone,
-  Mail,
-  Users,
+  Sun,
   X,
-  Zap,
 } from 'lucide-react';
 import type { UserRole } from '../types';
 import { useAppDatabase } from '../hooks/useAppDatabase';
@@ -90,7 +86,7 @@ export function LandingAuthView() {
   const [rememberDevice, setRememberDevice] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [aboutExpanded, setAboutExpanded] = useState(false);
-  const [contactExpanded, setContactExpanded] = useState(false);
+  const [portalMenuOpen, setPortalMenuOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // Sync login view when URL hash changes (Back/Forward or opening a shared link)
@@ -164,9 +160,6 @@ export function LandingAuthView() {
     setMobileMenuOpen(false);
     if (sectionId === 'about') {
       setAboutExpanded(true);
-    }
-    if (sectionId === 'contact') {
-      setContactExpanded(true);
     }
     if (screen !== 'landing') {
       setScreen('landing');
@@ -761,7 +754,10 @@ export function LandingAuthView() {
     return (
       <ForgotPasswordView
         onGoLanding={goLanding}
-        onGoLogin={(role) => {
+        onGoLogin={(role, email) => {
+          if (email) {
+            setIdentifier(email);
+          }
           if (role === 'system_admin' || role === 'provincial_officer' || role === 'debs_officer') {
             openAdminLogin(role);
           } else {
@@ -772,58 +768,86 @@ export function LandingAuthView() {
     );
   }
 
-  // Default Landing Page (Exact Original Edulincore Layout & Color Branding)
+  // Clean, Airy Landing Page
   return (
     <div className="min-h-screen bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col">
-      {/* Clean White Header with Mobile Hamburger Menu */}
-      <header className="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-100 dark:border-slate-800">
-        <div className="max-w-7xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-4">
-          <a href="#home" className="flex items-center gap-2.5 shrink-0">
+      {/* Clean 3-Zone Header */}
+      <header className="sticky top-0 z-30 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80">
+        <div className="max-w-6xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-8">
+          {/* Zone 1: Brand Wordmark */}
+          <button
+            type="button"
+            onClick={() => navigateToSection('home')}
+            className="flex items-center gap-2.5 whitespace-nowrap shrink-0 text-left"
+          >
             <img
               src={`${import.meta.env.BASE_URL}assets/aistudio/edulincore_logs_094f07b9.png`}
-              alt="Edulincore Emblem"
-              className="h-9 w-9 object-contain"
+              alt="Edulincore emblem"
+              referrerPolicy="no-referrer"
+              className="h-8 w-8 object-contain"
             />
-            <div className="leading-tight">
-              <span className="block text-base font-extrabold tracking-tight text-blue-900 dark:text-blue-300">
-                Edulincore
-              </span>
-              <span className="block text-[9px] font-semibold tracking-wider text-blue-600 dark:text-blue-400 uppercase">
-                Innovating your digital future
-              </span>
-            </div>
-          </a>
+            <span className="text-lg font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0">
+              Edulincore
+            </span>
+          </button>
 
-          {/* Desktop Navigation */}
-          <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-700 dark:text-slate-200">
-            <button type="button" onClick={() => navigateToSection('home')} className="hover:text-blue-700 dark:hover:text-blue-400">
+          {/* Zone 2: Concise Single-Line Links */}
+          <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600 dark:text-slate-300">
+            <button
+              type="button"
+              onClick={() => navigateToSection('home')}
+              className="hover:text-slate-900 dark:hover:text-white hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+            >
               Home
             </button>
-            <button type="button" onClick={() => navigateToSection('about')} className="hover:text-blue-700 dark:hover:text-blue-400">
+            <button
+              type="button"
+              onClick={() => navigateToSection('about')}
+              className="hover:text-slate-900 dark:hover:text-white hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+            >
               About
             </button>
-            <button type="button" onClick={() => navigateToSection('contact')} className="hover:text-blue-700 dark:hover:text-blue-400">
+            <button
+              type="button"
+              onClick={() => setPortalMenuOpen(true)}
+              className="hover:text-slate-900 dark:hover:text-white hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+            >
+              Portals
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateToSection('contact')}
+              className="hover:text-slate-900 dark:hover:text-white hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+            >
               Contact
             </button>
-            <div className="flex items-center gap-2 pl-2 border-l border-slate-200 dark:border-slate-800">
-              <PWAInstallButton compact />
-              <button
-                type="button"
-                onClick={toggleTheme}
-                className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
-                aria-label="Toggle light or dark mode"
-              >
-                {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-              </button>
-            </div>
           </nav>
 
-          {/* Mobile Controls & Hamburger Menu Button */}
-          <div className="flex md:hidden items-center gap-2">
+          {/* Zone 3: Theme Toggle & Primary Action */}
+          <div className="hidden md:flex items-center gap-2.5 shrink-0">
             <button
               type="button"
               onClick={toggleTheme}
-              className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+              className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
+              aria-label="Toggle light or dark mode"
+            >
+              {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => openSchoolLogin('')}
+              className="min-h-[38px] px-4 rounded-lg bg-blue-900 hover:bg-blue-950 dark:bg-blue-700 dark:hover:bg-blue-600 text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0"
+            >
+              Sign In
+            </button>
+          </div>
+
+          {/* Mobile Controls */}
+          <div className="flex md:hidden items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
               aria-label="Toggle light or dark mode"
             >
               {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
@@ -831,7 +855,7 @@ export function LandingAuthView() {
             <button
               type="button"
               onClick={() => setMobileMenuOpen((v) => !v)}
-              className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700"
+              className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
               aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
               aria-expanded={mobileMenuOpen}
             >
@@ -840,65 +864,72 @@ export function LandingAuthView() {
           </div>
         </div>
 
-        {/* Mobile Hamburger Dropdown Menu */}
+        {/* Mobile Drawer */}
         {mobileMenuOpen && (
           <nav
             aria-label="Mobile Navigation"
-            className="md:hidden border-t border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-3 space-y-1.5 shadow-sm"
+            className="md:hidden border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 px-4 py-3 space-y-1"
           >
             <button
               type="button"
               onClick={() => navigateToSection('home')}
-              className="w-full min-h-[42px] px-3 rounded-xl text-left text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+              className="w-full min-h-[44px] px-3 rounded-lg text-left text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-900"
             >
               Home
             </button>
             <button
               type="button"
               onClick={() => navigateToSection('about')}
-              className="w-full min-h-[42px] px-3 rounded-xl text-left text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+              className="w-full min-h-[44px] px-3 rounded-lg text-left text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-900"
             >
               About
             </button>
             <button
               type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setPortalMenuOpen(true);
+              }}
+              className="w-full min-h-[44px] px-3 rounded-lg text-left text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-900"
+            >
+              Portals
+            </button>
+            <button
+              type="button"
               onClick={() => navigateToSection('contact')}
-              className="w-full min-h-[42px] px-3 rounded-xl text-left text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+              className="w-full min-h-[44px] px-3 rounded-lg text-left text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-900"
             >
               Contact
             </button>
-            <div className="pt-2 mt-1 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
-              <PWAInstallButton compact />
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => openSchoolLogin('')}
-                  className="min-h-[36px] px-3 rounded-lg bg-blue-900 text-white text-xs font-semibold"
-                >
-                  School Login
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openAdminLogin()}
-                  className="min-h-[36px] px-3 rounded-lg border border-blue-900 dark:border-blue-400 text-blue-900 dark:text-blue-300 text-xs font-semibold"
-                >
-                  Admin
-                </button>
-              </div>
+            <div className="pt-2 mt-1 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => openSchoolLogin('')}
+                className="flex-1 min-h-[42px] px-4 rounded-lg bg-blue-900 hover:bg-blue-950 text-white text-sm font-semibold whitespace-nowrap"
+              >
+                School Login
+              </button>
+              <button
+                type="button"
+                onClick={() => openAdminLogin()}
+                className="flex-1 min-h-[42px] px-4 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 text-sm font-semibold whitespace-nowrap"
+              >
+                Admin Login
+              </button>
             </div>
           </nav>
         )}
       </header>
 
       <main className="flex-1">
-        {/* Clean Centered Hero Section */}
+        {/* Clean, Spacious Hero */}
         <section
           id="home"
-          className="bg-gradient-to-b from-slate-50/80 via-white to-slate-50/60 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950 pt-12 sm:pt-16 pb-12 px-4 sm:px-6"
+          className="px-4 sm:px-8 pt-20 sm:pt-28 pb-16 sm:pb-24 bg-slate-50/60 dark:bg-slate-950"
         >
           <div className="max-w-4xl mx-auto text-center space-y-5">
             <div className="space-y-2">
-              <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-blue-900 dark:text-blue-300">
+              <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-blue-900 dark:text-blue-300 [text-wrap:balance]">
                 Edulincore Technologies
               </h1>
               <p className="text-xs sm:text-sm font-bold tracking-[0.2em] uppercase text-blue-600 dark:text-blue-400">
@@ -907,7 +938,7 @@ export function LandingAuthView() {
             </div>
 
             <div className="pt-2 space-y-2.5">
-              <h2 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white">
+              <h2 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white [text-wrap:balance]">
                 Student Results Management System
               </h2>
               <p className="text-sm sm:text-base text-slate-500 dark:text-slate-400 max-w-xl mx-auto">
@@ -915,311 +946,101 @@ export function LandingAuthView() {
               </p>
             </div>
 
-            <div className="pt-3 flex flex-wrap items-center justify-center gap-3.5">
+            <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3">
               <button
                 type="button"
                 onClick={() => openSchoolLogin('')}
-                className="min-h-[46px] px-7 rounded-lg bg-blue-900 hover:bg-blue-950 text-white text-sm font-semibold inline-flex items-center gap-2 shadow-sm transition-colors"
+                className="w-full sm:w-auto min-h-[46px] px-7 rounded-lg bg-blue-900 hover:bg-blue-950 dark:bg-blue-700 dark:hover:bg-blue-600 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
               >
-                School Login
+                <span>School Login</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
               <button
                 type="button"
                 onClick={() => openAdminLogin()}
-                className="min-h-[46px] px-7 rounded-lg border border-blue-900 dark:border-blue-400 bg-white dark:bg-slate-900 text-blue-900 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-slate-800 text-sm font-semibold inline-flex items-center gap-2 transition-colors"
+                className="w-full sm:w-auto min-h-[46px] px-7 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
               >
-                Admin Login
-                <ArrowRight className="w-4 h-4" />
+                <span>Admin Login</span>
+              </button>
+            </div>
+
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={() => setPortalMenuOpen(true)}
+                className="inline-flex items-center gap-1 text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-blue-800 dark:hover:text-blue-300 underline underline-offset-4 transition-colors"
+              >
+                <span>Open a direct role portal</span>
+                <ChevronRight className="w-4 h-4" />
               </button>
             </div>
           </div>
-
-          <div className="max-w-5xl mx-auto mt-9">
-            <PortalLinksPanel
-              onOpenPortal={openPortalEntry}
-              onCopied={(msg) => notify(msg, 'success')}
-            />
-          </div>
         </section>
 
-        {/* Collapsible About, Curriculum Alignment, History, Vision, Core Values & Contact Section */}
-        <section id="about" className="py-10 px-4 sm:px-6 border-t border-slate-200/80 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
-          <div className="max-w-5xl mx-auto space-y-6">
-            {/* Compact Expand / Collapse Bar */}
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
-              <div className="space-y-0.5">
-                <h2 className="text-sm sm:text-base font-extrabold text-blue-900 dark:text-blue-300">
-                  About Edulincore · Vision, OBC & CBC Curriculum, History & Core Values
+        {/* Quiet 3-Column Overview (No Card Walls) */}
+        <section
+          id="about"
+          className="px-4 sm:px-8 py-16 sm:py-20 border-t border-slate-200/80 dark:border-slate-800/80 bg-slate-50/70 dark:bg-slate-900/40"
+        >
+          <div className="max-w-5xl mx-auto space-y-12">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-10">
+              <div className="space-y-2">
+                <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+                  OBC & CBC Aligned
                 </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Developed in 2023 · Evaluated & used by Zambian schools across Primary, Secondary & DEBS offices
+                <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                  Supports Outcome-Based grades (1–7 and 10–12 through 2028) side by side with Competence-Based Primary (1–6) and Secondary (Forms 1–6).
                 </p>
               </div>
+
+              <div className="space-y-2">
+                <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+                  Dedicated Role Workspaces
+                </h2>
+                <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                  Tailored dashboards for teachers, learners, parents, school IT, headteachers, DEBS, and provincial education officers.
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+                  Built for Live School Terms
+                </h2>
+                <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                  Offline-ready gradebooks, automatic rankings and divisions, CSV onboarding, and verified backups with full audit history.
+                </p>
+              </div>
+            </div>
+
+            <div>
               <button
                 type="button"
                 onClick={() => setAboutExpanded((v) => !v)}
                 aria-expanded={aboutExpanded}
-                aria-label={aboutExpanded ? 'Hide institutional overview' : 'Expand institutional overview'}
-                className="self-start sm:self-auto shrink-0 min-h-[36px] px-4 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 text-blue-900 dark:text-blue-200 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+                className="inline-flex items-center gap-1.5 text-sm font-semibold text-blue-900 dark:text-blue-400 hover:underline underline-offset-4"
               >
-                <span className="font-mono-num text-base leading-none">{aboutExpanded ? '-' : '+'}</span>
-                <span>{aboutExpanded ? 'Hide' : 'Expand'}</span>
+                <span>{aboutExpanded ? 'Hide institutional overview' : 'Read about our history & mission'}</span>
+                <ChevronDown
+                  className={`w-4 h-4 transition-transform ${aboutExpanded ? 'rotate-180' : ''}`}
+                />
               </button>
-            </div>
 
-            {aboutExpanded && (
-              <div className="space-y-8">
-                {/* Detailed About + Vision */}
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-              <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-3.5 shadow-sm">
-                <span className="inline-block px-2.5 py-1 rounded-md bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-[11px] font-bold uppercase tracking-wider text-blue-900 dark:text-blue-300">
-                  About Edulincore Technologies
-                </span>
-                <h2 className="text-xl sm:text-2xl font-extrabold text-blue-900 dark:text-blue-300">
-                  Aligned Strictly with the Zambian Dual-Curriculum Framework
-                </h2>
-                <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                  Edulincore Technologies is a dedicated Student Results Management System tailored for Zambian Primary, Secondary, and Combined schools, as well as District (DEBS) and Provincial education offices. It operates in full alignment with Zambia’s concurrent curricula: the <strong>Outcome-Based Curriculum (OBC)</strong> for <strong>Grades 1–7</strong> and <strong>Grades 10–12</strong> running through <strong>2028</strong>, alongside the new <strong>Competence-Based Curriculum (CBC)</strong> spanning <strong>Primary Grades 1–6</strong> and <strong>Secondary Forms 1–6</strong>.
-                </p>
-                <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                  Developed in <strong>2023</strong>, Edulincore was created to eliminate manual broadsheet errors, end-of-term calculation bottlenecks, and fragmented paper registers. Since its initial rollout, the platform has been rigorously evaluated alongside teachers, school IT officers, and headteachers—and schools have continued using it in live academic cycles for continuous assessment, automated division and GPA computation, class rankings, and verified parent report slips.
-                </p>
-              </div>
-
-              <div className="lg:col-span-5 rounded-2xl border border-blue-900/15 dark:border-blue-800/60 bg-blue-900 text-white p-6 flex flex-col justify-between space-y-5 shadow-sm">
-                <div className="space-y-3">
-                  <div className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center">
-                    <Compass className="w-5 h-5 text-blue-100" />
-                  </div>
-                  <p className="text-[11px] font-bold uppercase tracking-widest text-blue-200">
-                    Our Vision
-                  </p>
-                  <h3 className="text-lg sm:text-xl font-extrabold leading-snug text-white">
-                    Empowering every Zambian school across OBC and CBC with trustworthy academic records.
-                  </h3>
-                  <p className="text-xs sm:text-sm text-blue-100/90 leading-relaxed">
-                    To become Zambia’s trusted digital backbone for school results management—supporting both Outcome-Based and Competence-Based pathways while connecting teachers, learners, parents, school IT teams, and education boards with accurate, timely academic insight.
-                  </p>
-                </div>
-                <div className="pt-3 border-t border-white/15 flex items-center justify-between text-xs text-blue-100">
-                  <span className="font-semibold">Developed 2023</span>
-                  <span className="font-mono-num">OBC (to 2028) & CBC (G1–6 · F1–6)</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Zambian Curriculum Alignment Card */}
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4 shadow-sm">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-base font-extrabold text-blue-900 dark:text-blue-300">
-                    Strict Zambian Curriculum Alignment (OBC & CBC)
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Built to run Zambia’s transition period seamlessly in one unified system
-                  </p>
-                </div>
-                <span className="px-2.5 py-1 rounded-md bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-[11px] font-bold font-mono-num text-blue-900 dark:text-blue-300 self-start sm:self-auto">
-                  Dual-Track · Up to 2028 & Beyond
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-4 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-extrabold uppercase tracking-wider text-blue-900 dark:text-blue-300">
-                      Outcome-Based Curriculum (OBC)
-                    </span>
-                    <span className="px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-[10px] font-bold font-mono-num text-amber-800 dark:text-amber-300">
-                      Active Until 2028
-                    </span>
-                  </div>
-                  <p className="text-xs font-semibold text-slate-800 dark:text-slate-200 font-mono-num">
-                    Primary: Grades 1–7 · Secondary: Grades 10–12
-                  </p>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                    Supports remaining OBC cohorts through the 2028 phase-out with continuous assessment weighting, 1–9 secondary division scoring, broadsheets, and verified term report slips.
-                  </p>
-                </div>
-
-                <div className="rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/40 dark:bg-blue-950/20 p-4 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-extrabold uppercase tracking-wider text-blue-900 dark:text-blue-300">
-                      Competence-Based Curriculum (CBC)
-                    </span>
-                    <span className="px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-[10px] font-bold font-mono-num text-emerald-800 dark:text-emerald-300">
-                      New National Standard
-                    </span>
-                  </div>
-                  <p className="text-xs font-semibold text-slate-800 dark:text-slate-200 font-mono-num">
-                    Primary: Grades 1–6 · Secondary: Forms 1–6
-                  </p>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                    Runs side by side with OBC for Zambia’s reformed six-year Primary (Grades 1–6) and six-year Secondary (Forms 1–6) structure, tracking formative competence assessments and learner progression.
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {/* History Timeline */}
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5 shadow-sm">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-900 dark:text-blue-300 flex items-center justify-center shrink-0">
-                  <History className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-base font-extrabold text-blue-900 dark:text-blue-300">
-                    Our History & Institutional Journey
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    From 2023 engineering and school evaluation to concurrent OBC & CBC adoption
-                  </p>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-4 space-y-1.5">
-                  <span className="inline-block text-[11px] font-bold font-mono-num text-blue-700 dark:text-blue-400">
-                    2023 · DEVELOPMENT
-                  </span>
-                  <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Engineered for Zambian Schools
-                  </h4>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                    Edulincore was developed in 2023 to give Zambian schools a fast, dependable results platform built around Ministry of Education continuous assessment and national grading standards.
-                  </p>
-                </div>
-
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-4 space-y-1.5">
-                  <span className="inline-block text-[11px] font-bold font-mono-num text-blue-700 dark:text-blue-400">
-                    FIELD EVALUATION
-                  </span>
-                  <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Evaluated by Schools & Educators
-                  </h4>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                    Evaluated in live school terms alongside teachers, school IT officers, and headteachers—validating gradebook accuracy, CSV onboarding, report slip printing, and offline reliability.
-                  </p>
-                </div>
-
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-4 space-y-1.5">
-                  <span className="inline-block text-[11px] font-bold font-mono-num text-blue-700 dark:text-blue-400">
-                    LIVE ADOPTION · OBC & CBC
-                  </span>
-                  <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Supporting Transition Through 2028
-                  </h4>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                    Schools have continued using Edulincore across active terms—seamlessly managing OBC cohorts (Grades 1–7 & 10–12 until 2028) alongside the new CBC structure (Grades 1–6 & Forms 1–6).
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {/* Core Values */}
-            <div className="space-y-4">
-              <div>
-                <h3 className="text-base sm:text-lg font-extrabold text-blue-900 dark:text-blue-300">
-                  Core Values
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  The principles guiding every update and school deployment
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-2 shadow-sm">
-                  <div className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-900 dark:text-blue-300 flex items-center justify-center">
-                    <ShieldCheck className="w-4 h-4" />
-                  </div>
-                  <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Integrity & Accuracy
-                  </h4>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                    Every score, tied class rank, GPA, and division follows strict deterministic formulas with verified report outputs.
-                  </p>
-                </div>
-
-                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-2 shadow-sm">
-                  <div className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-900 dark:text-blue-300 flex items-center justify-center">
-                    <Zap className="w-4 h-4" />
-                  </div>
-                  <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Speed & Resilience
-                  </h4>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                    Engineered to stay fast on standard school hardware and resilient when internet connectivity fluctuates.
-                  </p>
-                </div>
-
-                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-2 shadow-sm">
-                  <div className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-900 dark:text-blue-300 flex items-center justify-center">
-                    <Users className="w-4 h-4" />
-                  </div>
-                  <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Educator-First Simplicity
-                  </h4>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                    Intuitive portals tailored to real roles—teachers, students, parents, IT officers, DEBS, and provincial leadership.
-                  </p>
-                </div>
-
-                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-2 shadow-sm">
-                  <div className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-900 dark:text-blue-300 flex items-center justify-center">
-                    <CheckCircle2 className="w-4 h-4" />
-                  </div>
-                  <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Accountability & Trust
-                  </h4>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                    Role-based access, checksum-verified backups, and clear audit trails protect every institution’s records.
-                  </p>
-                </div>
-              </div>
-            </div>
-              </div>
-            )}
-
-            {/* Collapsible Contact & Institutional Onboarding */}
-            <div
-              id="contact"
-              className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-5 py-4 space-y-4 shadow-sm"
-            >
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="space-y-0.5">
-                  <h3 className="text-sm sm:text-base font-extrabold text-blue-900 dark:text-blue-300">
-                    Support & Institutional Onboarding
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Direct school onboarding, evaluation walkthroughs & snapshot support
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setContactExpanded((v) => !v)}
-                  aria-expanded={contactExpanded}
-                  aria-label={contactExpanded ? 'Hide support contact details' : 'Expand support contact details'}
-                  className="self-start sm:self-auto shrink-0 min-h-[36px] px-4 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 text-blue-900 dark:text-blue-200 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
-                >
-                  <span className="font-mono-num text-base leading-none">{contactExpanded ? '-' : '+'}</span>
-                  <span>{contactExpanded ? 'Hide' : 'Expand'}</span>
-                </button>
-              </div>
-
-              {contactExpanded && (
-                <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-4">
-                  <p className="text-xs text-slate-600 dark:text-slate-400 max-w-xl leading-relaxed">
-                    Ready to onboard your school, schedule an evaluation walkthrough, or recover institutional backup snapshots? Reach our technical team directly.
-                  </p>
-                  <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 text-xs font-semibold text-slate-700 dark:text-slate-300 shrink-0">
-                    <p className="flex items-center gap-2 font-mono-num">
-                      <Phone className="w-4 h-4 text-blue-700 dark:text-blue-400" />
-                      0977323918
+              {aboutExpanded && (
+                <div className="mt-8 pt-8 border-t border-slate-200 dark:border-slate-800 grid grid-cols-1 md:grid-cols-2 gap-10 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                  <div className="space-y-3">
+                    <h3 className="text-base font-semibold text-slate-900 dark:text-white">
+                      Developed in 2023 for Zambian Schools
+                    </h3>
+                    <p>
+                      Edulincore was created to replace error-prone manual broadsheets and fragmented term registers. It has been evaluated alongside teachers, school IT officers, and headteachers during live academic cycles.
                     </p>
-                    <p className="flex items-center gap-2">
-                      <Mail className="w-4 h-4 text-blue-700 dark:text-blue-400" />
-                      support@edulincore.com
+                  </div>
+                  <div className="space-y-3">
+                    <h3 className="text-base font-semibold text-slate-900 dark:text-white">
+                      Our Vision
+                    </h3>
+                    <p>
+                      To provide every Primary, Secondary, Combined school, and district education office with accurate, timely, and trustworthy academic records across both OBC and CBC pathways.
                     </p>
                   </div>
                 </div>
@@ -1227,17 +1048,65 @@ export function LandingAuthView() {
             </div>
           </div>
         </section>
+
+        {/* Minimal Contact Band */}
+        <section
+          id="contact"
+          className="px-4 sm:px-8 py-14 border-t border-slate-200/80 dark:border-slate-800/80"
+        >
+          <div className="max-w-5xl mx-auto flex flex-col md:flex-row md:items-center justify-between gap-6">
+            <div className="space-y-1">
+              <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
+                Need help onboarding your school?
+              </h2>
+              <p className="text-sm text-slate-600 dark:text-slate-400">
+                Reach our team for school setup, walkthroughs, or backup recovery support.
+              </p>
+            </div>
+            <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 sm:gap-6 text-sm font-medium shrink-0">
+              <a
+                href="tel:0977323918"
+                className="inline-flex items-center gap-2 text-slate-800 dark:text-slate-200 hover:text-blue-800 dark:hover:text-blue-400 font-mono-num whitespace-nowrap"
+              >
+                <Phone className="w-4 h-4 text-slate-400" />
+                <span>0977323918</span>
+              </a>
+              <a
+                href="mailto:support@edulincore.com"
+                className="inline-flex items-center gap-2 text-slate-800 dark:text-slate-200 hover:text-blue-800 dark:hover:text-blue-400 whitespace-nowrap"
+              >
+                <Mail className="w-4 h-4 text-slate-400" />
+                <span>support@edulincore.com</span>
+              </a>
+            </div>
+          </div>
+        </section>
       </main>
 
-      <footer className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 py-5 px-4 sm:px-6 text-xs text-slate-500 dark:text-slate-400">
-        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
-          <p>Edulincore © {new Date().getFullYear()}. All Rights Reserved.</p>
-          <div className="flex items-center gap-4">
-            <span>Contact: 0977323918</span>
-            <span>support@edulincore.com</span>
+      {/* Quiet Footer */}
+      <footer className="border-t border-slate-200/80 dark:border-slate-800/80 py-6 px-4 sm:px-8 text-xs text-slate-500 dark:text-slate-400">
+        <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
+          <p>Edulincore © {new Date().getFullYear()}. All rights reserved.</p>
+          <div className="flex items-center gap-5">
+            <button
+              type="button"
+              onClick={() => setPortalMenuOpen(true)}
+              className="hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap"
+            >
+              Direct Portals
+            </button>
+            <PWAInstallButton compact />
           </div>
         </div>
       </footer>
+
+      {/* On-Demand Direct Portal Links Modal */}
+      <PortalLinksPanel
+        isOpen={portalMenuOpen}
+        onClose={() => setPortalMenuOpen(false)}
+        onOpenPortal={openPortalEntry}
+        onCopied={(msg) => notify(msg, 'success')}
+      />
     </div>
   );
 }

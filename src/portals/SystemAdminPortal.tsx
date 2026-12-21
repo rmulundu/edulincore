@@ -5,6 +5,7 @@ import {
   Database,
   Eye,
   EyeOff,
+  GraduationCap,
   History,
   KeyRound,
   Pencil,
@@ -17,11 +18,21 @@ import {
   Trash2,
   UserCheck,
   UserPlus,
+  Users,
 } from 'lucide-react';
 import { AppShell, type NavItem } from '../components/AppShell';
 import { AccountEditModal } from '../components/AccountEditModal';
 import { BackupRestorePanel } from '../components/BackupRestorePanel';
+import { HorizontalBarChart } from '../components/Charts';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import {
+  DashboardHeader,
+  EmptyState,
+  ProgressRow,
+  SectionCard,
+  SetupChecklistItem,
+  StatTile,
+} from '../components/DashboardPrimitives';
 import { FirstLoginSetupModal } from '../components/FirstLoginSetupModal';
 import { Pagination } from '../components/Pagination';
 import { PasswordStrengthMeter } from '../components/PasswordStrengthMeter';
@@ -52,10 +63,19 @@ const NAV_ITEMS: NavItem[] = [
 ];
 
 export default function SystemAdminPortal() {
-  const { db, currentUser, updateCalendar, upsertUser, deleteUser, resetDemoData, notify } =
-    useAppDatabase();
+  const {
+    db,
+    currentUser,
+    firebaseUser,
+    updateCalendar,
+    upsertUser,
+    deleteUser,
+    resetWorkspaceToDefaults,
+    notify,
+  } = useAppDatabase();
   const [activeTab, setActiveTab] = useState('overview');
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const [resettingWorkspace, setResettingWorkspace] = useState(false);
   const [manageCredentialsOpen, setManageCredentialsOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<UserAccount | null>(null);
   const [pendingDeleteUser, setPendingDeleteUser] = useState<UserAccount | null>(null);
@@ -146,6 +166,70 @@ export default function SystemAdminPortal() {
 
   const pageSize = 8;
   const pagedLogs = filteredLogs.slice((auditPage - 1) * pageSize, auditPage * pageSize);
+
+  const roleCounts = useMemo(() => {
+    const counts: Record<UserRole, number> = {
+      system_admin: 0,
+      provincial_officer: 0,
+      debs_officer: 0,
+      headteacher: 0,
+      school_it: 0,
+      teacher: 0,
+      student: 0,
+      parent: 0,
+    };
+    for (const u of db.users) {
+      counts[u.role] += 1;
+    }
+    return counts;
+  }, [db.users]);
+
+  const provinceCoverage = useMemo(() => {
+    const map = new Map<string, { schools: number; learners: number }>();
+    for (const s of db.schools) {
+      const entry = map.get(s.province) ?? { schools: 0, learners: 0 };
+      entry.schools += 1;
+      entry.learners += s.studentCount;
+      map.set(s.province, entry);
+    }
+    return Array.from(map.entries())
+      .map(([province, stats]) => ({
+        label: `${province} Province`,
+        sublabel: `${stats.learners.toLocaleString()} enrolled capacity`,
+        value: stats.schools,
+      }))
+      .sort((a, b) => b.value - a.value);
+  }, [db.schools]);
+
+  const maxProvinceSchools = useMemo(
+    () => Math.max(1, ...provinceCoverage.map((p) => p.value)),
+    [provinceCoverage]
+  );
+
+  const activeAccountCount = db.users.filter((u) => u.active).length;
+  const schoolsWithHead = useMemo(
+    () =>
+      new Set(
+        db.users
+          .filter((u) => u.role === 'headteacher' && u.schoolId)
+          .map((u) => u.schoolId as number)
+      ).size,
+    [db.users]
+  );
+  const schoolsWithIt = useMemo(
+    () =>
+      new Set(
+        db.users
+          .filter((u) => u.role === 'school_it' && u.schoolId)
+          .map((u) => u.schoolId as number)
+      ).size,
+    [db.users]
+  );
+  const setupCompleteCount =
+    (db.schools.length > 0 ? 1 : 0) +
+    (roleCounts.headteacher > 0 ? 1 : 0) +
+    (roleCounts.school_it > 0 ? 1 : 0) +
+    (roleCounts.provincial_officer + roleCounts.debs_officer > 0 ? 1 : 0);
 
   const assignableRoles = getAssignableRolesForActor('system_admin');
   const needsSchool = isSchoolScopedRole(newUserRole);
@@ -263,68 +347,226 @@ export default function SystemAdminPortal() {
     >
       {activeTab === 'overview' && (
         <div className="space-y-6">
-          {/* KPI Strip */}
+          <DashboardHeader
+            scopeLabel="National Governance Tier"
+            metaText={`${db.calendar.currentTerm} · ${db.calendar.academicYear}`}
+            title="System Administration Dashboard"
+            subtitle="Register institutions, appoint school and regional leadership, publish term calendars, and oversee system security."
+            actions={
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingSchool(null);
+                    setSchoolModalOpen(true);
+                  }}
+                  className="min-h-[40px] px-4 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                >
+                  <Plus className="w-4 h-4" />
+                  Register School
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('rbac')}
+                  className="min-h-[40px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  Add Account
+                </button>
+              </>
+            }
+          />
+
+          {/* Top Governance KPI Row */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <button
-              type="button"
+            <StatTile
+              label="Registered Schools"
+              value={db.schools.length}
+              icon={Building2}
+              tone="primary"
+              actionLabel={db.schools.length === 0 ? 'Register first school' : 'Open registry'}
               onClick={() => setActiveTab('schools')}
-              className="text-left rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 hover:border-blue-300 dark:hover:border-blue-700 transition-colors"
-            >
-              <p className="text-xs text-slate-500 dark:text-slate-400">Registered Schools</p>
-              <p className="text-2xl font-extrabold font-mono-num mt-1">{db.schools.length}</p>
-              <p className="text-[11px] text-blue-700 dark:text-blue-400 font-semibold mt-1">
-                Manage Registry →
-              </p>
-            </button>
-            <button
-              type="button"
+            />
+            <StatTile
+              label="Active User Accounts"
+              value={activeAccountCount}
+              icon={Users}
+              actionLabel="Manage directory"
               onClick={() => setActiveTab('rbac')}
-              className="text-left rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 hover:border-blue-300 dark:hover:border-blue-700 transition-colors"
-            >
-              <p className="text-xs text-slate-500 dark:text-slate-400">Active User Accounts</p>
-              <p className="text-2xl font-extrabold font-mono-num mt-1">
-                {db.users.filter((u) => u.active).length}
-              </p>
-              <p className="text-[11px] text-blue-700 dark:text-blue-400 font-semibold mt-1">
-                Manage Users →
-              </p>
-            </button>
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-              <p className="text-xs text-slate-500 dark:text-slate-400">Learner Enrollments</p>
-              <p className="text-2xl font-extrabold font-mono-num mt-1">{db.students.length}</p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 font-mono-num">
-                {db.marks.length} grade records
-              </p>
-            </div>
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-              <p className="text-xs text-slate-500 dark:text-slate-400">Active Term</p>
-              <p className="text-2xl font-extrabold font-mono-num mt-1 text-blue-700 dark:text-blue-400">
-                {db.calendar.currentTerm}
-              </p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                Year {db.calendar.academicYear} · {db.calendar.resultsPublished ? 'Results Live' : 'Draft'}
-              </p>
-            </div>
+            />
+            <StatTile
+              label="Enrolled Learners"
+              value={db.students.length.toLocaleString()}
+              icon={GraduationCap}
+              caption={`${db.marks.length.toLocaleString()} grade records`}
+            />
+            <StatTile
+              label="Active Term"
+              value={db.calendar.currentTerm}
+              icon={CalendarDays}
+              tone={db.calendar.resultsPublished ? 'success' : 'default'}
+              caption={`${db.calendar.academicYear} · ${db.calendar.resultsPublished ? 'Results Published' : 'Draft Mode'}`}
+            />
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* Academic Calendar Setup */}
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="text-base font-bold flex items-center gap-2">
-                  <Sliders className="w-4 h-4 text-blue-600" />
-                  Academic Calendar & Publication Controls
-                </h2>
+          {/* Setup Checklist shown cleanly while platform is being initialized */}
+          {setupCompleteCount < 4 && (
+            <SectionCard
+              title="Initial Platform Setup Checklist"
+              subtitle={`${setupCompleteCount} of 4 foundational milestones complete. Once a school has a Headteacher or School IT account, they manage their own teachers, learners, and parents.`}
+            >
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                <SetupChecklistItem
+                  stepNumber={1}
+                  title="Register your first school"
+                  description="Add the school name, EMIS center code, education level, district, and province."
+                  done={db.schools.length > 0}
+                  actionLabel="Register School"
+                  onAction={() => {
+                    setEditingSchool(null);
+                    setSchoolModalOpen(true);
+                  }}
+                />
+                <SetupChecklistItem
+                  stepNumber={2}
+                  title="Assign a Headteacher"
+                  description="Appoint a Headteacher to oversee school-level operations and staff accounts."
+                  done={roleCounts.headteacher > 0}
+                  actionLabel="Add Headteacher"
+                  onAction={() => {
+                    setNewUserRole('headteacher');
+                    setActiveTab('rbac');
+                  }}
+                />
+                <SetupChecklistItem
+                  stepNumber={3}
+                  title="Assign a School IT Officer"
+                  description="Delegate class mapping, bulk CSV student enrollment, and local sync diagnostics."
+                  done={roleCounts.school_it > 0}
+                  actionLabel="Add School IT"
+                  onAction={() => {
+                    setNewUserRole('school_it');
+                    setActiveTab('rbac');
+                  }}
+                />
+                <SetupChecklistItem
+                  stepNumber={4}
+                  title="Add Provincial (PEO) & District (DEBS) Officers"
+                  description="Enable provincial pass-rate tracking and district exam moderation."
+                  done={roleCounts.provincial_officer + roleCounts.debs_officer > 0}
+                  actionLabel="Add Officer"
+                  onAction={() => {
+                    setNewUserRole('debs_officer');
+                    setActiveTab('rbac');
+                  }}
+                />
+              </div>
+            </SectionCard>
+          )}
+
+          {/* Coverage & Role Breakdown */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <SectionCard
+              className="lg:col-span-7"
+              title="Provincial School Coverage"
+              subtitle="Distribution of registered institutions across Zambia's provinces"
+              action={
+                db.schools.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('schools')}
+                    className="text-xs font-semibold text-blue-700 dark:text-blue-400 hover:underline"
+                  >
+                    View all
+                  </button>
+                ) : null
+              }
+            >
+              {provinceCoverage.length === 0 ? (
+                <EmptyState
+                  icon={Building2}
+                  title="No schools registered yet"
+                  description="Your database is clean and ready. Register your first school to start organizing leadership accounts and tracking provincial coverage."
+                  actionLabel="Register First School"
+                  onAction={() => {
+                    setEditingSchool(null);
+                    setSchoolModalOpen(true);
+                  }}
+                />
+              ) : (
+                <HorizontalBarChart
+                  data={provinceCoverage}
+                  unit={provinceCoverage.some((p) => p.value > 1) ? ' schools' : ''}
+                  maxVal={maxProvinceSchools}
+                />
+              )}
+            </SectionCard>
+
+            <SectionCard
+              className="lg:col-span-5"
+              title="Leadership & Account Coverage"
+              subtitle="Provisioned accounts across platform governance tiers"
+            >
+              <div className="space-y-3.5">
+                <ProgressRow
+                  label="Schools with Headteacher"
+                  countText={`${schoolsWithHead} / ${db.schools.length}`}
+                  percent={db.schools.length > 0 ? (schoolsWithHead / db.schools.length) * 100 : 0}
+                  barClassName="bg-emerald-600 dark:bg-emerald-500"
+                />
+                <ProgressRow
+                  label="Schools with School IT"
+                  countText={`${schoolsWithIt} / ${db.schools.length}`}
+                  percent={db.schools.length > 0 ? (schoolsWithIt / db.schools.length) * 100 : 0}
+                  barClassName="bg-blue-600 dark:bg-blue-500"
+                />
+                <div className="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 gap-3 text-xs">
+                  <div>
+                    <p className="text-slate-500 dark:text-slate-400">PEO Officers</p>
+                    <p className="text-lg font-extrabold font-mono-num text-slate-900 dark:text-white mt-0.5">
+                      {roleCounts.provincial_officer}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-slate-500 dark:text-slate-400">DEBS Officers</p>
+                    <p className="text-lg font-extrabold font-mono-num text-slate-900 dark:text-white mt-0.5">
+                      {roleCounts.debs_officer}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-slate-500 dark:text-slate-400">Teachers</p>
+                    <p className="text-lg font-extrabold font-mono-num text-slate-900 dark:text-white mt-0.5">
+                      {roleCounts.teacher}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-slate-500 dark:text-slate-400">Students & Parents</p>
+                    <p className="text-lg font-extrabold font-mono-num text-slate-900 dark:text-white mt-0.5">
+                      {roleCounts.student + roleCounts.parent}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </SectionCard>
+          </div>
+
+          {/* Academic Calendar & Recent Audit */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <SectionCard
+              className="lg:col-span-6"
+              title="Academic Calendar & Publication Controls"
+              subtitle="Control active term dates, DEBS moderation window, and result slip visibility."
+              action={
                 <button
                   type="button"
                   onClick={() => setConfirmResetOpen(true)}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-red-600 dark:hover:text-red-400"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-600 dark:text-red-400 hover:underline whitespace-nowrap shrink-0"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  Reset Seed
+                  Reset Accounts
                 </button>
-              </div>
-
+              }
+            >
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                 <label className="block font-semibold text-slate-700 dark:text-slate-300">
                   Academic Year
@@ -372,9 +614,11 @@ export default function SystemAdminPortal() {
                 </label>
               </div>
 
-              <div className="pt-2 space-y-2.5 text-xs">
-                <label className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 cursor-pointer">
-                  <span className="font-semibold">DEBS Exam Moderation Window</span>
+              <div className="pt-1 space-y-2 text-xs">
+                <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 cursor-pointer">
+                  <span className="font-semibold text-slate-800 dark:text-slate-200">
+                    DEBS Exam Moderation Window
+                  </span>
                   <input
                     type="checkbox"
                     checked={db.calendar.moderationWindowOpen}
@@ -382,8 +626,8 @@ export default function SystemAdminPortal() {
                     className="w-4 h-4 accent-blue-700"
                   />
                 </label>
-                <label className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 cursor-pointer">
-                  <span className="font-semibold">
+                <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 cursor-pointer">
+                  <span className="font-semibold text-slate-800 dark:text-slate-200">
                     Publish Official Result Slips to Student & Parent Portals
                   </span>
                   <input
@@ -394,68 +638,65 @@ export default function SystemAdminPortal() {
                   />
                 </label>
               </div>
-            </div>
+            </SectionCard>
 
-            {/* Quick Administration Actions */}
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col justify-between gap-4">
-              <div className="space-y-3">
-                <h2 className="text-base font-bold flex items-center gap-2">
-                  <Building2 className="w-4 h-4 text-blue-600" />
-                  Schools & Leadership Setup
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Register schools, assign Headteachers and School IT officers, and add Provincial (PEO) or District (DEBS) accounts. Once assigned, each school manages its own staff, teachers, students, and parents.
-                </p>
-                <div className="grid grid-cols-2 gap-2.5 text-xs">
-                  <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3">
-                    <p className="text-slate-500">Headteachers</p>
-                    <p className="text-lg font-extrabold font-mono-num mt-0.5">
-                      {db.users.filter((u) => u.role === 'headteacher').length}
-                    </p>
-                  </div>
-                  <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3">
-                    <p className="text-slate-500">School IT Officers</p>
-                    <p className="text-lg font-extrabold font-mono-num mt-0.5">
-                      {db.users.filter((u) => u.role === 'school_it').length}
-                    </p>
-                  </div>
-                  <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3">
-                    <p className="text-slate-500">PEO Officers</p>
-                    <p className="text-lg font-extrabold font-mono-num mt-0.5">
-                      {db.users.filter((u) => u.role === 'provincial_officer').length}
-                    </p>
-                  </div>
-                  <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3">
-                    <p className="text-slate-500">DEBS Officers</p>
-                    <p className="text-lg font-extrabold font-mono-num mt-0.5">
-                      {db.users.filter((u) => u.role === 'debs_officer').length}
-                    </p>
-                  </div>
+            <SectionCard
+              className="lg:col-span-6"
+              title="Recent Security & Admin Activity"
+              subtitle="Latest audited events across schools and directory accounts"
+              action={
+                db.auditLogs.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('audit')}
+                    className="text-xs font-semibold text-blue-700 dark:text-blue-400 hover:underline"
+                  >
+                    Full log
+                  </button>
+                ) : null
+              }
+            >
+              {db.auditLogs.length === 0 ? (
+                <div className="py-10 text-center space-y-1.5">
+                  <Sliders className="w-5 h-5 text-slate-400 mx-auto" />
+                  <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    No audit activity recorded yet
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    School registrations, account edits, and password resets will appear here.
+                  </p>
                 </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingSchool(null);
-                    setSchoolModalOpen(true);
-                  }}
-                  className="min-h-[42px] px-4 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
-                >
-                  <Plus className="w-4 h-4" />
-                  Register New School
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('rbac')}
-                  className="min-h-[42px] px-4 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 text-blue-800 dark:text-blue-200 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
-                >
-                  <UserPlus className="w-4 h-4" />
-                  Add Leadership Account
-                </button>
-              </div>
-            </div>
+              ) : (
+                <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+                  {db.auditLogs.slice(0, 6).map((log) => (
+                    <div key={log.id} className="py-2.5 flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                          <span
+                            className={`font-mono-num text-[11px] mr-1.5 ${
+                              log.severity === 'critical'
+                                ? 'text-red-600 dark:text-red-400'
+                                : log.severity === 'warning'
+                                ? 'text-amber-600 dark:text-amber-400'
+                                : 'text-blue-700 dark:text-blue-400'
+                            }`}
+                          >
+                            {log.action}
+                          </span>
+                          {log.target}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          {log.actorName} · {log.details}
+                        </p>
+                      </div>
+                      <span className="text-[10px] font-mono-num text-slate-400 whitespace-nowrap shrink-0">
+                        {formatDateTime(log.timestamp)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </SectionCard>
           </div>
         </div>
       )}
@@ -509,9 +750,28 @@ export default function SystemAdminPortal() {
             </div>
 
             {filteredSchools.length === 0 ? (
-              <p className="text-xs text-slate-500 py-8 text-center">
-                No registered schools match this filter.
-              </p>
+              <EmptyState
+                icon={Building2}
+                title={
+                  db.schools.length === 0
+                    ? 'No schools registered yet'
+                    : 'No schools match this filter'
+                }
+                description={
+                  db.schools.length === 0
+                    ? 'Add your first school to start assigning Headteachers, School IT officers, and regional oversight.'
+                    : 'Try clearing the search query or switching the education level filter.'
+                }
+                actionLabel={db.schools.length === 0 ? 'Register First School' : undefined}
+                onAction={
+                  db.schools.length === 0
+                    ? () => {
+                        setEditingSchool(null);
+                        setSchoolModalOpen(true);
+                      }
+                    : undefined
+                }
+              />
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs border-collapse">
@@ -1003,13 +1263,20 @@ export default function SystemAdminPortal() {
 
       <ConfirmDialog
         open={confirmResetOpen}
-        title="Reset Platform to Default Dataset?"
-        description="This will erase any newly added students, gradebook marks, users, and custom schools created in this browser session and restore the original seed records."
-        confirmLabel="Reset All Data"
+        title="Clear All Accounts & Reset to Defaults?"
+        description={
+          firebaseUser
+            ? 'This permanently deletes all non-default accounts, schools, classes, learners, marks, moderations, and messages from both this browser and your connected Google Firebase workspace, restoring only the default System Admin account (admin@edulincore.com).'
+            : 'This permanently clears all accounts, schools, classes, learners, marks, and messages in this browser and restores only the default System Admin account (admin@edulincore.com). Connect Google Cloud Sync first if you also want to clear live Firestore records.'
+        }
+        confirmLabel={resettingWorkspace ? 'Clearing...' : 'Clear & Reset'}
         tone="danger"
         onConfirm={() => {
-          resetDemoData();
-          setConfirmResetOpen(false);
+          setResettingWorkspace(true);
+          void resetWorkspaceToDefaults().finally(() => {
+            setResettingWorkspace(false);
+            setConfirmResetOpen(false);
+          });
         }}
         onCancel={() => setConfirmResetOpen(false)}
       />

@@ -9,10 +9,21 @@ import {
   RotateCcw,
   AlertTriangle,
   Printer,
+  Home,
+  Users,
+  Layers,
+  ClipboardCheck,
 } from 'lucide-react';
 import { AppShell, type NavItem } from '../components/AppShell';
 import { HorizontalBarChart } from '../components/Charts';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import {
+  DashboardHeader,
+  EmptyState,
+  ProgressRow,
+  SectionCard,
+  StatTile,
+} from '../components/DashboardPrimitives';
 import { useAppDatabase } from '../hooks/useAppDatabase';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import type { EducationTrack, GradeMark } from '../types';
@@ -27,6 +38,7 @@ import {
 import { parseCsvText } from '../utils/csv';
 
 const NAV_ITEMS: NavItem[] = [
+  { id: 'overview', label: 'Classroom Dashboard', shortLabel: 'Dashboard', icon: Home },
   { id: 'gradebook', label: 'Fast Gradebook', shortLabel: 'Grades', icon: BookOpenCheck },
   { id: 'bulk', label: 'Bulk Marks Upload', shortLabel: 'Bulk CSV', icon: Upload },
   { id: 'analytics', label: 'Class Analytics', shortLabel: 'Analytics', icon: BarChart3 },
@@ -56,9 +68,9 @@ interface ParsedCsvMarkRow {
 
 export default function TeacherPortal() {
   const { db, currentUser, isOnline, upsertMarks, resetTermMarks, notify } = useAppDatabase();
-  const schoolId = currentUser?.schoolId ?? 5;
+  const schoolId = currentUser?.schoolId ?? 0;
 
-  const [activeTab, setActiveTab] = useState('gradebook');
+  const [activeTab, setActiveTab] = useState('overview');
   const [track, setTrack] = useState<EducationTrack>(currentUser?.levelFocus ?? 'primary');
   const [term, setTerm] = useState<'Term 1' | 'Term 2' | 'Term 3'>(db.calendar.currentTerm);
   const [offlineQueueTest, setOfflineQueueTest] = useState(false);
@@ -456,7 +468,152 @@ export default function TeacherPortal() {
       portalSubtitle="Offline-First Continuous Assessment, Automated Grading & Rule-Based Remarks"
     >
       <div className="space-y-6">
-        {/* Track & Class Selector */}
+        {activeTab === 'overview' && (() => {
+          const allSchoolClasses = db.classMappings.filter((c) => c.schoolId === schoolId);
+          const allSchoolStudents = db.students.filter((s) => s.schoolId === schoolId);
+          const termMarks = db.marks.filter(
+            (m) => m.schoolId === schoolId && m.term === term
+          );
+          const queuedCount = db.marks.filter(
+            (m) => m.schoolId === schoolId && m.pendingSync
+          ).length;
+          const school = db.schools.find((s) => s.id === schoolId);
+
+          return (
+            <div className="space-y-6">
+              <DashboardHeader
+                scopeLabel={school ? school.name : 'Classroom Tier'}
+                metaText={`${term} · ${db.calendar.academicYear}`}
+                title="Teacher Classroom Dashboard"
+                subtitle="Enter continuous assessment and exam scores, upload CSV gradebooks offline, and review mastery distributions."
+                actions={
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('gradebook')}
+                      className="min-h-[40px] px-4 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                    >
+                      <BookOpenCheck className="w-4 h-4" />
+                      Open Gradebook
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('bulk')}
+                      className="min-h-[40px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                    >
+                      <Upload className="w-4 h-4" />
+                      Bulk CSV
+                    </button>
+                  </>
+                }
+              />
+
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                <StatTile
+                  label="Configured Classes"
+                  value={allSchoolClasses.length}
+                  icon={Layers}
+                  tone="primary"
+                  caption={`${trackClasses.length} on ${track} track`}
+                />
+                <StatTile
+                  label="Learners in School"
+                  value={allSchoolStudents.length}
+                  icon={Users}
+                  caption="Active enrollment"
+                />
+                <StatTile
+                  label="Marks Entered"
+                  value={termMarks.length}
+                  icon={ClipboardCheck}
+                  tone={termMarks.length > 0 ? 'success' : 'default'}
+                  caption={`${term} · ${db.calendar.academicYear}`}
+                />
+                <StatTile
+                  label="Queued Offline"
+                  value={queuedCount}
+                  icon={WifiOff}
+                  tone={queuedCount > 0 ? 'warning' : 'default'}
+                  caption={isOnline ? 'Online · Auto-sync ready' : 'Offline mode active'}
+                />
+              </div>
+
+              <SectionCard
+                title="Assigned Classes & Gradebook Completion"
+                subtitle="Select a class to jump directly into CA1, CA2, and Exam entry"
+              >
+                {allSchoolClasses.length === 0 ? (
+                  <EmptyState
+                    icon={Layers}
+                    title="No classes configured yet"
+                    description="Ask your Headteacher or School IT Officer to configure classes and subjects before entering learner marks."
+                  />
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {allSchoolClasses.map((cls) => {
+                      const clsStudents = allSchoolStudents.filter(
+                        (s) =>
+                          s.track === cls.track &&
+                          s.gradeLevel === cls.gradeLevel &&
+                          s.className === cls.className
+                      );
+                      const expectedMarks = clsStudents.length * cls.subjects.length;
+                      const enteredMarks = termMarks.filter((m) =>
+                        clsStudents.some((s) => s.id === m.studentId)
+                      ).length;
+                      const pct =
+                        expectedMarks > 0
+                          ? Math.round((enteredMarks / expectedMarks) * 100)
+                          : 0;
+                      return (
+                        <div
+                          key={cls.id}
+                          className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-3"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <p className="text-sm font-bold text-slate-900 dark:text-white">
+                                {cls.gradeLevel} · {cls.className}
+                              </p>
+                              <p className="text-[11px] text-slate-500 capitalize">
+                                {cls.track} · {clsStudents.length} learner(s) · {cls.subjects.length} subjects
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTrack(cls.track);
+                                setSelectedClassId(cls.id);
+                                setSelectedSubject(cls.subjects[0] ?? 'MATHEMATICS');
+                                setActiveTab('gradebook');
+                              }}
+                              className="min-h-[34px] px-3 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-[11px] font-semibold whitespace-nowrap shrink-0"
+                            >
+                              Enter Marks
+                            </button>
+                          </div>
+                          <ProgressRow
+                            label={`${term} completion`}
+                            countText={`${enteredMarks} / ${expectedMarks}`}
+                            percent={pct}
+                            barClassName={
+                              pct >= 100
+                                ? 'bg-emerald-600 dark:bg-emerald-500'
+                                : 'bg-blue-600 dark:bg-blue-500'
+                            }
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </SectionCard>
+            </div>
+          );
+        })()}
+
+        {/* Track & Class Selector (shown for Gradebook / Bulk / Analytics tabs) */}
+        {activeTab !== 'overview' && (
         <div className="no-print rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5 text-xs">
             <div className="inline-flex rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
@@ -525,6 +682,7 @@ export default function TeacherPortal() {
             Queue Offline Entry
           </label>
         </div>
+        )}
 
         {activeTab === 'gradebook' && (
           <div className="print-only-slip rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">

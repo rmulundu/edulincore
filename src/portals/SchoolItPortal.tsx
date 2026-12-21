@@ -16,11 +16,20 @@ import {
   Pencil,
   Eye,
   EyeOff,
+  GraduationCap,
+  ClipboardList,
 } from 'lucide-react';
 import { AppShell, type NavItem } from '../components/AppShell';
 import { AccountEditModal } from '../components/AccountEditModal';
 import { BackupRestorePanel } from '../components/BackupRestorePanel';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import {
+  DashboardHeader,
+  ProgressRow,
+  SectionCard,
+  SetupChecklistItem,
+  StatTile,
+} from '../components/DashboardPrimitives';
 import { Pagination } from '../components/Pagination';
 import { PasswordStrengthMeter } from '../components/PasswordStrengthMeter';
 import { useAppDatabase } from '../hooks/useAppDatabase';
@@ -378,66 +387,207 @@ export default function SchoolItPortal() {
         </div>
       )}
 
-      {activeTab === 'dashboard' && (
-        <div className="space-y-6">
-          <div>
-            <h2 className="text-2xl font-extrabold text-slate-900 dark:text-white">
-              {isHeadteacher ? 'School Executive Overview' : 'System Overview & Metrics'}
-            </h2>
-            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-              {isHeadteacher
-                ? 'Manage your school’s staff accounts, enrolled learners, classes, and results.'
-                : 'Welcome back! Here is a summary of quick management utilities and system configurations available for your school setup.'}
-            </p>
-          </div>
+      {activeTab === 'dashboard' && (() => {
+        const allSchoolUsers = db.users.filter((u) => u.schoolId === schoolId);
+        const allSchoolStudents = db.students.filter((s) => s.schoolId === schoolId);
+        const schoolMarksCount = db.marks.filter((m) => m.schoolId === schoolId).length;
+        const teacherCount = allSchoolUsers.filter((u) => u.role === 'teacher').length;
+        const studentAccountCount = allSchoolUsers.filter((u) => u.role === 'student').length;
+        const parentAccountCount = allSchoolUsers.filter((u) => u.role === 'parent').length;
+        const totalAccounts = Math.max(1, allSchoolUsers.length);
+        const stepsDone =
+          (schoolClasses.length > 0 ? 1 : 0) +
+          (teacherCount > 0 ? 1 : 0) +
+          (allSchoolStudents.length > 0 ? 1 : 0) +
+          (school?.gradeSetupDone ? 1 : 0);
 
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <button
-              type="button"
-              onClick={() => setActiveTab('users')}
-              className="text-left rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 hover:border-blue-300 dark:hover:border-blue-700 transition-colors"
-            >
-              <p className="text-xs text-slate-500 dark:text-slate-400">School Accounts</p>
-              <p className="text-2xl font-extrabold font-mono-num mt-1">{schoolUsers.length}</p>
-              <p className="text-[11px] text-blue-700 dark:text-blue-400 font-semibold mt-1">
-                Add / Manage →
-              </p>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('csv')}
-              className="text-left rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 hover:border-blue-300 dark:hover:border-blue-700 transition-colors"
-            >
-              <p className="text-xs text-slate-500 dark:text-slate-400">Enrolled Students</p>
-              <p className="text-2xl font-extrabold font-mono-num mt-1">{schoolStudents.length}</p>
-              <p className="text-[11px] text-blue-700 dark:text-blue-400 font-semibold mt-1">
-                View Registry →
-              </p>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('mapping')}
-              className="text-left rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 hover:border-blue-300 dark:hover:border-blue-700 transition-colors"
-            >
-              <p className="text-xs text-slate-500 dark:text-slate-400">Configured Classes</p>
-              <p className="text-2xl font-extrabold font-mono-num mt-1">{schoolClasses.length}</p>
-              <p className="text-[11px] text-blue-700 dark:text-blue-400 font-semibold mt-1">
-                Classes & Subjects →
-              </p>
-            </button>
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-              <p className="text-xs text-slate-500 dark:text-slate-400">Recorded Marks</p>
-              <p className="text-2xl font-extrabold font-mono-num mt-1">
-                {db.marks.filter((m) => m.schoolId === schoolId).length}
-              </p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                {db.calendar.currentTerm} · {db.calendar.academicYear}
-              </p>
+        return (
+          <div className="space-y-6">
+            <DashboardHeader
+              scopeLabel={isHeadteacher ? 'School Executive Tier' : 'School IT Operations Tier'}
+              metaText={
+                school
+                  ? `${school.code} · ${db.calendar.currentTerm} ${db.calendar.academicYear}`
+                  : `${db.calendar.currentTerm} ${db.calendar.academicYear}`
+              }
+              title={isHeadteacher ? 'Headteacher Dashboard' : 'School IT Dashboard'}
+              subtitle={
+                isHeadteacher
+                  ? 'Oversee school staff, learner enrollments, configured classes, and examination readiness.'
+                  : 'Configure classes and subjects, onboard staff and learners via CSV, monitor sync status, and manage backups.'
+              }
+              actions={
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('users')}
+                    className="min-h-[40px] px-4 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  >
+                    <Users className="w-4 h-4" />
+                    Add Staff / User
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('enroll')}
+                    className="min-h-[40px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  >
+                    <UserPlus className="w-4 h-4" />
+                    Enroll Student
+                  </button>
+                </>
+              }
+            />
+
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              <StatTile
+                label="School Accounts"
+                value={allSchoolUsers.length}
+                icon={Users}
+                tone="primary"
+                actionLabel="Manage directory"
+                onClick={() => setActiveTab('users')}
+              />
+              <StatTile
+                label="Enrolled Students"
+                value={allSchoolStudents.length}
+                icon={GraduationCap}
+                actionLabel="Open registry"
+                onClick={() => setActiveTab('csv')}
+              />
+              <StatTile
+                label="Configured Classes"
+                value={schoolClasses.length}
+                icon={Layers}
+                actionLabel="Classes & subjects"
+                onClick={() => setActiveTab('mapping')}
+              />
+              <StatTile
+                label="Recorded Marks"
+                value={schoolMarksCount.toLocaleString()}
+                icon={ClipboardList}
+                tone={pendingSyncCount > 0 ? 'warning' : 'success'}
+                caption={
+                  pendingSyncCount > 0
+                    ? `${pendingSyncCount} queued offline`
+                    : `${db.calendar.currentTerm} · Synced`
+                }
+              />
             </div>
-          </div>
 
-          {/* School Account Card matching Screenshot 6 */}
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-5 shadow-xs">
+            {stepsDone < 4 && (
+              <SectionCard
+                title="School Onboarding Checklist"
+                subtitle={`${stepsDone} of 4 setup tasks complete for ${school?.name ?? 'your school'}.`}
+              >
+                <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                  <SetupChecklistItem
+                    stepNumber={1}
+                    title="Configure classes & subjects"
+                    description="Create Primary (Grades 1–7) or Secondary (Forms 1–6 / Grades 10–12) classes."
+                    done={schoolClasses.length > 0}
+                    actionLabel="Set Up Classes"
+                    onAction={() => setActiveTab('mapping')}
+                  />
+                  <SetupChecklistItem
+                    stepNumber={2}
+                    title="Add teachers & school staff"
+                    description="Provision accounts for teachers, students, and parents within this school."
+                    done={teacherCount > 0}
+                    actionLabel="Add Teachers"
+                    onAction={() => setActiveTab('users')}
+                  />
+                  <SetupChecklistItem
+                    stepNumber={3}
+                    title="Enroll learners"
+                    description="Register students individually or import an entire roster via CSV."
+                    done={allSchoolStudents.length > 0}
+                    actionLabel="Enroll Students"
+                    onAction={() => setActiveTab('enroll')}
+                  />
+                  <SetupChecklistItem
+                    stepNumber={4}
+                    title="Verify grading & sync readiness"
+                    description="Confirm ECZ grade-scale configuration and check offline queue health."
+                    done={Boolean(school?.gradeSetupDone)}
+                    actionLabel="Open Sync"
+                    onAction={() => setActiveTab('sync')}
+                  />
+                </div>
+              </SectionCard>
+            )}
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <SectionCard
+                className="lg:col-span-6"
+                title="School Account Distribution"
+                subtitle="Breakdown of provisioned users scoped to this school"
+              >
+                <div className="space-y-3.5">
+                  <ProgressRow
+                    label="Teachers"
+                    countText={`${teacherCount}`}
+                    percent={(teacherCount / totalAccounts) * 100}
+                    barClassName="bg-blue-600 dark:bg-blue-500"
+                  />
+                  <ProgressRow
+                    label="Student Accounts"
+                    countText={`${studentAccountCount}`}
+                    percent={(studentAccountCount / totalAccounts) * 100}
+                    barClassName="bg-emerald-600 dark:bg-emerald-500"
+                  />
+                  <ProgressRow
+                    label="Parent / Guardian Accounts"
+                    countText={`${parentAccountCount}`}
+                    percent={(parentAccountCount / totalAccounts) * 100}
+                    barClassName="bg-cyan-600 dark:bg-cyan-500"
+                  />
+                </div>
+              </SectionCard>
+
+              <SectionCard
+                className="lg:col-span-6"
+                title="Quick Management Utilities"
+                subtitle="Jump straight to frequent school administration workflows"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('csv')}
+                    className="min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-blue-400 dark:hover:border-blue-600 flex items-center gap-2.5 font-semibold text-slate-800 dark:text-slate-100 transition-colors"
+                  >
+                    <UploadCloud className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                    Bulk CSV Import
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('mapping')}
+                    className="min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-blue-400 dark:hover:border-blue-600 flex items-center gap-2.5 font-semibold text-slate-800 dark:text-slate-100 transition-colors"
+                  >
+                    <Layers className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                    Classes & Subjects
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('sync')}
+                    className="min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-blue-400 dark:hover:border-blue-600 flex items-center gap-2.5 font-semibold text-slate-800 dark:text-slate-100 transition-colors"
+                  >
+                    <RefreshCw className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                    Sync Diagnostics
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('backup')}
+                    className="min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-blue-400 dark:hover:border-blue-600 flex items-center gap-2.5 font-semibold text-slate-800 dark:text-slate-100 transition-colors"
+                  >
+                    <Database className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                    School Backups
+                  </button>
+                </div>
+              </SectionCard>
+            </div>
+
+            {/* School Account & Billing */}
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-400 flex items-center justify-center">
@@ -576,7 +726,8 @@ export default function SchoolItPortal() {
             </form>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {activeTab === 'enroll' && (
         <div className="max-w-3xl mx-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-8 shadow-xs space-y-6">

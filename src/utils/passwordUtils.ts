@@ -1,7 +1,7 @@
 export const DEFAULT_ADMIN_EMAIL = 'admin@edulincore.com';
-export const INITIAL_ADMIN_SALT = 'edulincore_init_v1_admin_salt';
+export const INITIAL_ADMIN_SALT = 'edulincore_init_v2_admin_salt';
 export const INITIAL_ADMIN_PASSWORD_HASH =
-  '8cf5a596b579a980d75b02366d2e9b0603f0a65dcf886bd97439be6c2f3a82fd';
+  '82dd4d565150350e89209a5978e0f9eb9b54df380e69c0b11e6c82f42a6f0bd3';
 
 function bytesToHex(bytes: Uint8Array): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
@@ -47,6 +47,22 @@ export function generateStrongPassword(length = 12): string {
   const buf = new Uint8Array(length);
   crypto.getRandomValues(buf);
   return Array.from(buf, (b) => alphabet[b % alphabet.length]).join('');
+}
+
+/**
+ * Generates an unambiguous 8-character short-time password formatted as XXXX-XXXX
+ * (32-symbol alphabet, 40 bits of entropy, avoids 0/O/1/I/l confusion).
+ */
+export function generateShortTimePassword(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const buf = new Uint8Array(8);
+  crypto.getRandomValues(buf);
+  const chars = Array.from(buf, (b) => alphabet[b % alphabet.length]).join('');
+  return `${chars.slice(0, 4)}-${chars.slice(4, 8)}`;
+}
+
+export function normalizeTempPassword(raw: string): string {
+  return raw.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
 }
 
 export interface PasswordStrength {

@@ -1,10 +1,17 @@
 import type { UserAccount } from '../types';
-import { generateSalt, hashPassword, verifyPasswordHash } from '../utils/passwordUtils';
+import {
+  generateSalt,
+  generateShortTimePassword,
+  hashPassword,
+  normalizeTempPassword,
+  verifyPasswordHash,
+} from '../utils/passwordUtils';
 
 const OTP_STORAGE_KEY = 'edulincore_otp_challenges_v1';
 
 export const OTP_LENGTH = 6;
 export const OTP_EXPIRY_MS = 10 * 60 * 1000; // 10 minutes
+export const TEMP_PASSWORD_EXPIRY_MS = 15 * 60 * 1000; // 15 minutes
 export const OTP_RESEND_COOLDOWN_MS = 60 * 1000; // 60 seconds
 export const OTP_MAX_ATTEMPTS = 5;
 
@@ -401,3 +408,227 @@ export function consumeVerifiedOtpChallenge(userId: string, challengeId?: string
   saveChallenges(records);
   return true;
 }
+
+export interface PartialMatchChallenge {
+  channel: OtpChannel;
+  prefix: string;
+  suffix: string;
+  hiddenLength: number;
+  expectedSalt: string;
+  expectedHash: string;
+  displayPattern: string;
+}
+
+/**
+ * Builds a masked confirmation challenge showing the prefix and suffix of an account's
+ * registered email or phone number while hashing the missing middle characters.
+ */
+export async function buildPartialMatchChallenge(
+  user: UserAccount,
+  channel: OtpChannel
+): Promise<PartialMatchChallenge | null> {
+  let prefix = '';
+  let hidden = '';
+  let suffix = '';
+
+  if (channel === 'phone') {
+    const digits = normalizePhoneDigits(user.phoneNumber ?? '');
+    if (digits.length < 5) return null;
+    const n = digits.length;
+    if (n >= 10) {
+      prefix = digits.slice(0, 3);
+      hidden = digits.slice(3, n - 3);
+      suffix = digits.slice(n - 3);
+    } else if (n >= 7) {
+      prefix = digits.slice(0, 2);
+      hidden = digits.slice(2, n - 2);
+      suffix = digits.slice(n - 2);
+    } else {
+      prefix = digits.slice(0, 1);
+      hidden = digits.slice(1, n - 1);
+      suffix = digits.slice(n - 1);
+    }
+  } else {
+    const email = user.email.trim().toLowerCase();
+    const atIndex = email.indexOf('@');
+    if (atIndex <= 0) return null;
+    const local = email.slice(0, atIndex);
+    const domain = email.slice(atIndex); // includes "@"
+    const m = local.length;
+    if (m === 1) {
+      const dotIndex = domain.indexOf('.');
+      const domainHost = dotIndex > 1 ? domain.slice(1, dotIndex) : domain.slice(1);
+      const tld = dotIndex > 1 ? domain.slice(dotIndex) : '';
+      prefix = `${local}@${domainHost.slice(0, 1)}`;
+      hidden = domainHost.slice(1, Math.min(domainHost.length, 4));
+      suffix = `${domainHost.slice(1 + hidden.length)}${tld}`;
+    } else if (m === 2) {
+      prefix = local.slice(0, 1);
+      hidden = local.slice(1);
+      suffix = domain;
+    } else if (m === 3) {
+      prefix = local.slice(0, 1);
+      hidden = local.slice(1, 2);
+      suffix = `${local.slice(2)}${domain}`;
+    } else if (m <= 5) {
+      prefix = local.slice(0, 1);
+      hidden = local.slice(1, m - 1);
+      suffix = `${local.slice(m - 1)}${domain}`;
+    } else if (m <= 8) {
+      prefix = local.slice(0, 2);
+      hidden = local.slice(2, m - 2);
+      suffix = `${local.slice(m - 2)}${domain}`;
+    } else {
+      const hideLen = 4;
+      const prefixLen = Math.floor((m - hideLen) / 2);
+      prefix = local.slice(0, prefixLen);
+      hidden = local.slice(prefixLen, prefixLen + hideLen);
+      suffix = `${local.slice(prefixLen + hideLen)}${domain}`;
+    }
+  }
+
+  if (!hidden) return null;
+  const expectedSalt = generateSalt();
+  const normalizedTarget =
+    channel === 'phone' ? hidden.replace(/\D/g, '') : hidden.toLowerCase();
+  const expectedHash = await hashPassword(normalizedTarget, expectedSalt);
+  const bullets = '•'.repeat(hidden.length);
+
+  return {
+    channel,
+    prefix,
+    suffix,
+    hiddenLength: hidden.length,
+    expectedSalt,
+    expectedHash,
+    displayPattern: `${prefix}${bullets}${suffix}`,
+  };
+}
+
+export async function verifyPartialMatchChallenge(
+  challenge: PartialMatchChallenge,
+  userInput: string
+): Promise<boolean> {
+  const normalized =
+    challenge.channel === 'phone'
+      ? userInput.replace(/\D/g, '')
+      : userInput.trim().toLowerCase();
+  if (normalized.length !== challenge.hiddenLength) return false;
+  return verifyPasswordHash(normalized, challenge.expectedSalt, challenge.expectedHash);
+}
+
+/**
+ * Issues a 15-minute single-use system-generated short-time password challenge.
+ * Returns the formatted plaintext code strictly for one-time in-memory display;
+ * only salted SHA-256 hashes are written to browser storage or Firestore.
+ */
+export async function issueTemporaryPasswordChallenge(
+  user: UserAccount,
+  channel: OtpChannel
+): Promise<{
+  record: OtpChallengeRecord;
+  tempPassword: string;
+  accountSalt: string;
+  accountHash: string;
+}> {
+  const now = Date.now();
+  const tempPassword = generateShortTimePassword();
+  const normalizedTemp = normalizeTempPassword(tempPassword);
+  const rawTarget = channel === 'phone' && user.phoneNumber ? user.phoneNumber : user.email;
+
+  // Separate salts for the challenge verification hash and the stored account credential hash
+  const codeSalt = generateSalt();
+  const codeHash = await hashPassword(normalizedTemp, codeSalt);
+  const accountSalt = generateSalt();
+  const accountHash = await hashPassword(tempPassword, accountSalt);
+
+  const record: OtpChallengeRecord = {
+    id: `tmp_${now}_${generateSalt(4)}`,
+    userId: user.id,
+    maskedTarget: maskIdentifier(rawTarget),
+    channel,
+    codeSalt,
+    codeHash,
+    createdAt: now,
+    expiresAt: now + TEMP_PASSWORD_EXPIRY_MS,
+    attemptsLeft: OTP_MAX_ATTEMPTS,
+    used: false,
+    gatewayDelivered: false,
+  };
+
+  const existing = loadChallenges().filter((c) => c.userId !== user.id || c.used);
+  saveChallenges([record, ...existing]);
+
+  return { record, tempPassword, accountSalt, accountHash };
+}
+
+export async function verifyTemporaryPasswordChallenge(
+  userId: string,
+  enteredTempPassword: string,
+  challengeId: string
+): Promise<VerifyOtpResult> {
+  const normalized = normalizeTempPassword(enteredTempPassword);
+  if (normalized.length < 6) {
+    return { ok: false, error: 'Enter the full system-generated short-time password.' };
+  }
+
+  const records = loadChallenges();
+  const idx = records.findIndex(
+    (c) => c.userId === userId && c.id === challengeId && !c.used
+  );
+  if (idx === -1) {
+    return {
+      ok: false,
+      expired: true,
+      error: 'No active short-time password found. Restart the reset steps.',
+    };
+  }
+
+  const record = records[idx];
+  const now = Date.now();
+  if (now >= record.expiresAt) {
+    records[idx] = { ...record, used: true };
+    saveChallenges(records);
+    return {
+      ok: false,
+      expired: true,
+      error: 'This short-time password has expired. Please request a new one.',
+    };
+  }
+
+  if (record.attemptsLeft <= 0) {
+    records[idx] = { ...record, used: true };
+    saveChallenges(records);
+    return {
+      ok: false,
+      locked: true,
+      attemptsLeft: 0,
+      error: 'Too many invalid attempts. Restart the reset steps for a new password.',
+    };
+  }
+
+  const valid = await verifyPasswordHash(normalized, record.codeSalt, record.codeHash);
+  if (!valid) {
+    const remaining = Math.max(0, record.attemptsLeft - 1);
+    records[idx] = {
+      ...record,
+      attemptsLeft: remaining,
+      used: remaining === 0,
+    };
+    saveChallenges(records);
+    return {
+      ok: false,
+      attemptsLeft: remaining,
+      locked: remaining === 0,
+      error:
+        remaining === 0
+          ? 'Too many invalid attempts. Restart the reset steps for a new password.'
+          : `Incorrect short-time password. ${remaining} attempt${remaining === 1 ? '' : 's'} left.`,
+    };
+  }
+
+  records[idx] = { ...record, verifiedAt: now };
+  saveChallenges(records);
+  return { ok: true, userId, challengeId: record.id };
+}
+
