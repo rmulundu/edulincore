@@ -21,9 +21,14 @@ export function FirstLoginSetupModal({
 }: FirstLoginSetupModalProps) {
   const { db, currentUser, upsertUser, logout } = useAppDatabase();
 
-  const [fullName, setFullName] = useState(currentUser?.fullName ?? '');
-  const [email, setEmail] = useState(currentUser?.email ?? '');
-  const [phoneNumber, setPhoneNumber] = useState(currentUser?.phoneNumber ?? '');
+  const isMandatory = mode === 'first_login';
+  const isNewAdminProfile = isMandatory && currentUser?.role === 'system_admin';
+
+  const [fullName, setFullName] = useState(isNewAdminProfile ? '' : (currentUser?.fullName ?? ''));
+  const [email, setEmail] = useState(isNewAdminProfile ? '' : (currentUser?.email ?? ''));
+  const [phoneNumber, setPhoneNumber] = useState(
+    isNewAdminProfile ? '' : (currentUser?.phoneNumber ?? '')
+  );
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -32,8 +37,6 @@ export function FirstLoginSetupModal({
   const [saving, setSaving] = useState(false);
 
   if (!currentUser) return null;
-
-  const isMandatory = mode === 'first_login';
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -110,8 +113,8 @@ export function FirstLoginSetupModal({
             <ShieldCheck className="w-4 h-4 text-blue-200 shrink-0" />
             <h2 id="admin-setup-title" className="text-base font-bold text-white">
               {isMandatory
-                ? currentUser.role === 'system_admin'
-                  ? 'Set New Admin Password'
+                ? isNewAdminProfile
+                  ? 'Create Your New Admin Profile'
                   : 'Set Your New Password'
                 : 'Profile & Password'}
             </h2>
@@ -129,6 +132,11 @@ export function FirstLoginSetupModal({
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-4">
+          {isNewAdminProfile && (
+            <p className="text-xs text-slate-600 dark:text-slate-400 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 rounded-lg px-3 py-2.5 leading-relaxed">
+              Signed in with the default account. Enter your real name, email, phone number, and a strong new password to create your System Admin profile.
+            </p>
+          )}
           <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
             Full Name
             <input
@@ -153,7 +161,7 @@ export function FirstLoginSetupModal({
           </label>
 
           <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-            Phone
+            Phone Number (optional, for password recovery)
             <input
               type="tel"
               value={phoneNumber}
@@ -240,7 +248,13 @@ export function FirstLoginSetupModal({
               disabled={saving}
               className="min-h-[42px] px-5 rounded-lg bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5"
             >
-              {saving ? 'Saving...' : isMandatory ? 'Save & Open Dashboard' : 'Save'}
+              {saving
+                ? 'Saving...'
+                : isNewAdminProfile
+                ? 'Create Profile & Open Dashboard'
+                : isMandatory
+                ? 'Save & Open Dashboard'
+                : 'Save'}
               {!saving && isMandatory && <ArrowRight className="w-4 h-4" />}
             </button>
           </div>

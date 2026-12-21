@@ -1,8 +1,11 @@
 import type { AppDatabaseState } from '../types';
 import { createSeedDatabase } from './seedData';
 
-const DB_STORAGE_KEY = 'edulincore_enterprise_db_v2';
-const LEGACY_DB_STORAGE_KEY = 'edulincore_enterprise_db_v1';
+const DB_STORAGE_KEY = 'edulincore_enterprise_db_v3';
+const LEGACY_DB_STORAGE_KEYS = [
+  'edulincore_enterprise_db_v1',
+  'edulincore_enterprise_db_v2',
+];
 const LEGACY_OTP_STORAGE_KEY = 'edulincore_otp_challenges_v1';
 
 function ensureAdminAccountPresent(state: AppDatabaseState): {
@@ -25,7 +28,7 @@ function ensureAdminAccountPresent(state: AppDatabaseState): {
 
 function clearLegacyBrowserKeys(): void {
   try {
-    localStorage.removeItem(LEGACY_DB_STORAGE_KEY);
+    LEGACY_DB_STORAGE_KEYS.forEach((key) => localStorage.removeItem(key));
     localStorage.removeItem(LEGACY_OTP_STORAGE_KEY);
   } catch {
     // Ignore storage failures
@@ -37,7 +40,7 @@ export function loadDatabase(): AppDatabaseState {
     const raw = localStorage.getItem(DB_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as AppDatabaseState;
-      if (parsed && typeof parsed.version === 'number' && parsed.version >= 2 && Array.isArray(parsed.schools)) {
+      if (parsed && typeof parsed.version === 'number' && parsed.version >= 3 && Array.isArray(parsed.schools)) {
         const current: AppDatabaseState = {
           ...parsed,
           schoolExamStats: Array.isArray(parsed.schoolExamStats) ? parsed.schoolExamStats : [],
@@ -55,7 +58,7 @@ export function loadDatabase(): AppDatabaseState {
   } catch {
     // Fallback to clean seed if storage is unavailable or corrupted
   }
-  // Migrating from v1 to v2 clears old accounts, stale OTP challenges, and stale sessions
+  // Migrating to v3 resets System Admin credentials back to defaults and clears stale sessions
   clearLegacyBrowserKeys();
   clearSavedSession();
   const seeded = createSeedDatabase();

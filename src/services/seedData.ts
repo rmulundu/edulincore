@@ -12,7 +12,7 @@ import {
 export function createSeedDatabase(): AppDatabaseState {
   const year = String(new Date().getFullYear());
   return {
-    version: 2,
+    version: 3,
     calendar: {
       academicYear: year,
       currentTerm: 'Term 1',
