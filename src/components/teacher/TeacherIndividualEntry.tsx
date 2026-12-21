@@ -9,9 +9,7 @@ import type { EducationTrack, StudentRecord } from '../../types';
 import type { AssessmentType } from '../../utils/markDraftStorage';
 import { getAssessmentMeta } from '../../utils/markDraftStorage';
 import {
-  getPresetRemarksForScore,
   type ComputedGradeResult,
-  type CurriculumFramework,
   type ScoreValidationResult,
 } from '../../utils/grading';
 
@@ -42,7 +40,6 @@ export interface IndividualEntryRowEval {
 interface TeacherIndividualEntryProps {
   assessmentType: AssessmentType;
   track: EducationTrack;
-  curriculum: CurriculumFramework;
   rows: IndividualEntryRowEval[];
   selectedStudentId: string;
   onSelectStudent: (studentId: string) => void;
@@ -55,7 +52,6 @@ interface TeacherIndividualEntryProps {
 export function TeacherIndividualEntry({
   assessmentType,
   track,
-  curriculum,
   rows,
   selectedStudentId,
   onSelectStudent,
@@ -89,17 +85,6 @@ export function TeacherIndividualEntry({
   const pendingCount = rows.filter((r) => !r.isSavedForActive).length;
   const savedCount = rows.filter((r) => r.isSavedForActive).length;
   const isSingle = assessmentType !== 'full';
-
-  const activeScoreValue =
-    assessmentType === 'ca1'
-      ? current.v1.value
-      : assessmentType === 'ca2'
-      ? current.v2.value
-      : assessmentType === 'examScore'
-      ? current.vExam.value
-      : current.computed?.finalScore ?? null;
-
-  const presetOptions = getPresetRemarksForScore(activeScoreValue, curriculum);
 
   const goPrev = () => {
     if (activeIdx > 0) onSelectStudent(activeList[activeIdx - 1].student.id);
@@ -220,73 +205,55 @@ export function TeacherIndividualEntry({
 
         {/* Inputs */}
         {isSingle ? (
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-                {meta.label} Score (0–100)
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  disabled={
-                    assessmentType === 'ca1'
-                      ? current.draft.ca1Absent
-                      : assessmentType === 'ca2'
-                      ? current.draft.ca2Absent
-                      : current.draft.examAbsent
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+              {meta.label} Score (0–100)
+              <input
+                type="text"
+                inputMode="numeric"
+                disabled={
+                  assessmentType === 'ca1'
+                    ? current.draft.ca1Absent
+                    : assessmentType === 'ca2'
+                    ? current.draft.ca2Absent
+                    : current.draft.examAbsent
+                }
+                value={
+                  assessmentType === 'ca1'
+                    ? current.draft.ca1
+                    : assessmentType === 'ca2'
+                    ? current.draft.ca2
+                    : current.draft.examScore
+                }
+                onChange={(e) =>
+                  onUpdateDraft(current.student.id, { [assessmentType]: e.target.value })
+                }
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !current.hasErrorForActive) {
+                    e.preventDefault();
+                    onSaveSingle(current.student.id, true);
                   }
-                  value={
-                    assessmentType === 'ca1'
-                      ? current.draft.ca1
-                      : assessmentType === 'ca2'
-                      ? current.draft.ca2
-                      : current.draft.examScore
-                  }
-                  onChange={(e) =>
-                    onUpdateDraft(current.student.id, { [assessmentType]: e.target.value })
-                  }
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !current.hasErrorForActive) {
-                      e.preventDefault();
-                      onSaveSingle(current.student.id, true);
-                    }
-                  }}
-                  placeholder="Enter 0–100"
-                  className="mt-1.5 w-full min-h-[48px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-lg font-bold font-mono-num text-center disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                />
-              </label>
+                }}
+                placeholder="Enter 0–100"
+                className="mt-1.5 w-full min-h-[48px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-lg font-bold font-mono-num text-center disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+            </label>
 
-              <label className="min-h-[48px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 flex items-center gap-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={
-                    assessmentType === 'ca1'
-                      ? current.draft.ca1Absent
-                      : assessmentType === 'ca2'
-                      ? current.draft.ca2Absent
-                      : current.draft.examAbsent
-                  }
-                  onChange={(e) => toggleAbsentField(assessmentType, e.target.checked)}
-                  className="w-4 h-4 accent-amber-600"
-                />
-                Mark Absent for {meta.label}
-              </label>
-            </div>
-
-            {/* Existing Context Summary */}
-            <div className="grid grid-cols-3 gap-2.5 text-xs font-mono-num">
-              <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-center">
-                <span className="font-sans text-[10px] uppercase text-slate-500 block">Test 1</span>
-                <strong>{current.draft.ca1Absent ? 'ABS' : current.draft.ca1 || '—'}</strong>
-              </div>
-              <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-center">
-                <span className="font-sans text-[10px] uppercase text-slate-500 block">Test 2</span>
-                <strong>{current.draft.ca2Absent ? 'ABS' : current.draft.ca2 || '—'}</strong>
-              </div>
-              <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-center">
-                <span className="font-sans text-[10px] uppercase text-slate-500 block">Exam</span>
-                <strong>{current.draft.examAbsent ? 'ABS' : current.draft.examScore || '—'}</strong>
-              </div>
-            </div>
+            <label className="min-h-[48px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 flex items-center gap-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={
+                  assessmentType === 'ca1'
+                    ? current.draft.ca1Absent
+                    : assessmentType === 'ca2'
+                    ? current.draft.ca2Absent
+                    : current.draft.examAbsent
+                }
+                onChange={(e) => toggleAbsentField(assessmentType, e.target.checked)}
+                className="w-4 h-4 accent-amber-600"
+              />
+              Mark Absent for {meta.label}
+            </label>
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -341,8 +308,8 @@ export function TeacherIndividualEntry({
           </div>
         )}
 
-        {/* Live Final Grade Preview */}
-        {current.computed && (
+        {/* Live Final Grade Preview (only shown in Full Sheet mode) */}
+        {!isSingle && current.computed && (
           <div className="rounded-xl border border-blue-200 dark:border-blue-900 bg-blue-50/70 dark:bg-blue-950/30 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div>
               <p className="text-[10px] font-bold uppercase tracking-wider text-blue-800 dark:text-blue-300">
@@ -355,45 +322,6 @@ export function TeacherIndividualEntry({
             <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
           </div>
         )}
-
-        {/* Remark */}
-        <div className="space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
-              Teacher Remark (optional)
-            </label>
-            <select
-              aria-label="Choose preset remark"
-              value=""
-              onChange={(e) => {
-                if (e.target.value) {
-                  onUpdateDraft(current.student.id, { teacherRemark: e.target.value });
-                }
-              }}
-              className="min-h-[34px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-medium"
-            >
-              <option value="">Insert preset comment…</option>
-              {presetOptions.map((txt) => (
-                <option key={txt} value={txt}>
-                  {txt}
-                </option>
-              ))}
-            </select>
-          </div>
-          <input
-            type="text"
-            value={current.draft.teacherRemark}
-            onChange={(e) =>
-              onUpdateDraft(current.student.id, { teacherRemark: e.target.value })
-            }
-            placeholder={
-              current.computed
-                ? current.computed.remark
-                : 'Add an optional note or choose a preset comment above'
-            }
-            className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-          />
-        </div>
 
         {current.errorMessage && (
           <p className="text-xs font-semibold text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 rounded-xl px-3 py-2">

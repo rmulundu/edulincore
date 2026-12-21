@@ -54,7 +54,6 @@ import {
   computeSubjectGrade,
   formatOrdinal,
   getGradingScaleForClass,
-  getPresetRemarksForScore,
   parseValidScore,
 } from '../utils/grading';
 import {
@@ -628,7 +627,7 @@ export default function TeacherPortal() {
   const handleScoreKeyDown = (
     e: React.KeyboardEvent<HTMLInputElement>,
     rowIndex: number,
-    col: 'single' | 'ca1' | 'ca2' | 'examScore' | 'teacherRemark'
+    col: 'single' | 'ca1' | 'ca2' | 'examScore'
   ) => {
     if (e.key !== 'Enter') return;
     e.preventDefault();
@@ -1369,8 +1368,8 @@ export default function TeacherPortal() {
                     </div>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
                       {assessmentType === 'full'
-                        ? 'Enter Test 1, Test 2, and Exam together. Press Enter to move down, Tab across.'
-                        : `Recording ${activeMeta.label}. Saves immediately as draft and publishes final ECZ grade once all 3 assessments exist.`}
+                        ? 'Enter marks only — grades and remarks are calculated automatically by the system.'
+                        : `Recording ${activeMeta.label} only. Remarks and final grades are generated automatically by the system.`}
                     </p>
                   </div>
 
@@ -1562,9 +1561,8 @@ export default function TeacherPortal() {
                         <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
                           <th className="py-3 pl-5 pr-3 font-semibold">ID Number</th>
                           <th className="py-3 px-3 font-semibold">Student Name</th>
-                          <th className="py-3 px-3 font-semibold text-center">Score Entry ({activeMeta.shortLabel})</th>
+                          <th className="py-3 px-3 font-semibold text-center">Score Entry ({activeMeta.label})</th>
                           <th className="py-3 px-3 font-semibold text-center">Mark Absent</th>
-                          <th className="py-3 px-3 font-semibold text-center">Other Assessments</th>
                           <th className="py-3 pl-3 pr-5 font-semibold text-right">Status</th>
                         </tr>
                       </thead>
@@ -1645,13 +1643,6 @@ export default function TeacherPortal() {
                                   <span className="text-[11px] font-medium">Absent</span>
                                 </label>
                               </td>
-                              <td className="py-3 px-3 text-center font-mono-num text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                                T1: <strong className="text-slate-700 dark:text-slate-200">{item.draft.ca1Absent ? 'ABS' : item.draft.ca1 || '—'}</strong>
-                                {' · '}
-                                T2: <strong className="text-slate-700 dark:text-slate-200">{item.draft.ca2Absent ? 'ABS' : item.draft.ca2 || '—'}</strong>
-                                {' · '}
-                                EX: <strong className="text-slate-700 dark:text-slate-200">{item.draft.examAbsent ? 'ABS' : item.draft.examScore || '—'}</strong>
-                              </td>
                               <td className="py-3 pl-3 pr-5 text-right whitespace-nowrap">
                                 {item.isDirtyForActive ? (
                                   <span className="text-[11px] font-bold text-blue-700 dark:text-blue-400">
@@ -1661,13 +1652,9 @@ export default function TeacherPortal() {
                                   <span className="text-[11px] font-bold text-amber-700 dark:text-amber-400">
                                     Absent
                                   </span>
-                                ) : item.computed && item.isPublished ? (
-                                  <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
-                                    Published · {item.computed.finalScore}%
-                                  </span>
                                 ) : item.isSavedForActive ? (
                                   <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
-                                    Saved (Draft)
+                                    Saved
                                   </span>
                                 ) : (
                                   <span className="text-[11px] font-medium text-slate-400">
@@ -1682,7 +1669,7 @@ export default function TeacherPortal() {
                     </table>
                   </div>
                 ) : (
-                  /* ---------- FULL SHEET MODE (All 3 + Final + Pos + Grade + Remarks) ---------- */
+                  /* ---------- FULL SHEET MODE (Marks Only — Automated Grades & Remarks) ---------- */
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs border-collapse">
                       <thead>
@@ -1693,18 +1680,13 @@ export default function TeacherPortal() {
                           <th className="py-3 px-2 font-semibold text-center">Exam</th>
                           <th className="py-3 px-2.5 font-semibold text-right">Final</th>
                           <th className="py-3 px-2 font-semibold text-center">Pos</th>
-                          <th className="py-3 px-2.5 font-semibold">Grade</th>
-                          <th className="py-3 pl-2.5 pr-5 font-semibold">Preset & Custom Remark</th>
+                          <th className="py-3 pl-2.5 pr-5 font-semibold">Grade</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                         {visibleEvaluatedRows.map((ev, rowIdx) => {
                           const rank = classRanks.get(ev.student.id);
                           const isFail = ev.computed !== null && !ev.computed.passed;
-                          const presetOptions = getPresetRemarksForScore(
-                            ev.computed?.finalScore ?? null,
-                            activeScale.curriculum
-                          );
                           return (
                             <tr
                               key={ev.student.id}
@@ -1786,7 +1768,7 @@ export default function TeacherPortal() {
                               <td className="py-2.5 px-2 text-center font-mono-num font-semibold text-slate-600 dark:text-slate-300">
                                 {formatOrdinal(rank)}
                               </td>
-                              <td className="py-2.5 px-2.5 font-semibold whitespace-nowrap">
+                              <td className="py-2.5 pl-2.5 pr-5 font-semibold whitespace-nowrap">
                                 {ev.computed ? (
                                   <span
                                     className={
@@ -1800,48 +1782,6 @@ export default function TeacherPortal() {
                                 ) : (
                                   <span className="text-slate-400 font-normal">Pending</span>
                                 )}
-                              </td>
-                              <td className="py-2.5 pl-2.5 pr-5 min-w-[260px]">
-                                <div className="flex flex-col sm:flex-row gap-1.5">
-                                  <select
-                                    aria-label={`${ev.student.fullName} preset remark`}
-                                    value=""
-                                    onChange={(e) => {
-                                      if (e.target.value) {
-                                        updateRowDraft(ev.student.id, {
-                                          teacherRemark: e.target.value,
-                                        });
-                                      }
-                                    }}
-                                    className="sm:w-36 min-h-[36px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px]"
-                                  >
-                                    <option value="">Preset comment…</option>
-                                    {presetOptions.map((txt) => (
-                                      <option key={txt} value={txt}>
-                                        {txt}
-                                      </option>
-                                    ))}
-                                  </select>
-                                  <input
-                                    ref={(el) => {
-                                      inputRefs.current[`${ev.student.id}_teacherRemark`] = el;
-                                    }}
-                                    type="text"
-                                    value={ev.draft.teacherRemark}
-                                    placeholder={
-                                      ev.computed ? ev.computed.remark : 'Optional remark'
-                                    }
-                                    onKeyDown={(e) =>
-                                      handleScoreKeyDown(e, rowIdx, 'teacherRemark')
-                                    }
-                                    onChange={(e) =>
-                                      updateRowDraft(ev.student.id, {
-                                        teacherRemark: e.target.value,
-                                      })
-                                    }
-                                    className="flex-1 min-h-[36px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
-                                  />
-                                </div>
                               </td>
                             </tr>
                           );
@@ -1857,7 +1797,6 @@ export default function TeacherPortal() {
                 <TeacherIndividualEntry
                   assessmentType={assessmentType}
                   track={track}
-                  curriculum={activeScale.curriculum}
                   rows={individualRows}
                   selectedStudentId={selectedStudentId || classStudents[0]?.id || ''}
                   onSelectStudent={setSelectedStudentId}
